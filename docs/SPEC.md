@@ -1,4 +1,4 @@
-# AGENT-L — sémantique de référence (v1.17.0)
+# AGENT-L — sémantique de référence (v1.18.0)
 
 Ce document fixe le **sens** de chaque primitive. La grammaire (`agentl.ebnf`)
 dit ce qu'on peut écrire ; ce document dit ce que cela fait. L'implémentation
@@ -3022,3 +3022,35 @@ mutate` passe de 27,8 s à 11 s à sorties identiques : chemins d'état connus
 calculés une fois par scénario, champs `EXPECT` collectés en un parcours,
 signature des états du planificateur mémorisée.
 
+
+## 48. Un monde jetable où agir (v1.18)
+
+`agentl.sandbox` ne touche ni au langage, ni au runtime, ni au noyau : c'est
+une bibliothèque d'**hôte**. Elle donne à un hôte une VM Linux jetable
+(unkernel : Linux compilé en WebAssembly, guest arm64) où ses outils
+agissent et où ses capteurs relisent l'état, au lieu de la machine réelle.
+
+**Contrat du pont.** `UnkernelVM` lance `agentl/sandbox/bridge/vm_bridge.mjs`
+(Node ≥ 24.20) et lui parle en JSON, une requête par ligne ; `id` et `op`
+appartiennent au protocole. Quoi que demande l'hôte : aucune option réseau
+n'est acceptée ; une seule VM, requêtes traitées dans l'ordre ; `exec` est
+tué au-delà de son délai (30 s par défaut, 120 s au plus) et sa sortie bornée
+à 1 Mio par flux ; au plus 8 snapshots, au-delà refus sans éviction ; stdin
+fermé arrête la VM. Un code de retour non nul est un résultat ; une requête
+impossible lève `BridgeError` avec un code (`ENOVM`, `EINVAL`, `EBUSY`,
+`ENOENT`, `ENOSPC`, `EREMOTE`, `ETIMEDOUT`).
+
+**Installation.** Le SDK est un paquet npm, absent de la roue :
+`agentl sandbox install` l'installe par `npm ci --ignore-scripts` à la version
+et à l'empreinte de `bridge/package-lock.json`, dans un répertoire du cache
+indexé par l'empreinte de ce verrou. Le cœur reste sans dépendance.
+
+**Ce que la VM ne change pas.** La frontière hôte/agent est la même : l'hôte
+rend des faits relus dans la VM, le `.agent` décide. Un appel refusé par la
+politique n'interrompt pas le plan qui le contient (§17) ; l'exemple
+`unkernel_probe` découpe donc son cycle en un plan par étape, chaînés par des
+faits.
+
+*Limites.* L'isolation du pont Node n'est pas auditée : il tourne avec les
+droits de l'utilisateur. Le guest est émulé (arm64) ; un snapshot pèse
+environ 25 Mio pour 512 Mio de mémoire.

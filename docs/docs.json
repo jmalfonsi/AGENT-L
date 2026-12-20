@@ -61,7 +61,7 @@
     "global": {
       "versions": [
         {
-          "version": "v1.17 (dév.)",
+          "version": "v1.18",
           "default": true,
           "href": "/"
         }
@@ -99,7 +99,8 @@
             "pages": [
               "core/kernel",
               "core/durable-execution",
-              "core/async"
+              "core/async",
+              "core/sandbox"
             ]
           },
           {

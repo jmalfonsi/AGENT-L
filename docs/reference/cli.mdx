@@ -158,6 +158,21 @@ agentl mcp import config.json --server NAME -o tools.agent
 
 Les descriptions distantes sont retirées par défaut, car elles atteindraient le contexte du modèle. `--strip-descriptions` reste accepté pour compatibilité mais correspond déjà au défaut.
 
+## Bac à sable
+
+```bash
+agentl sandbox install            # pose le SDK unkernel épinglé (Node ≥ 24.20)
+agentl sandbox status             # code 1 si Node ou le SDK manque
+agentl sandbox exec -- uname -a   # commande dans une VM neuve, sans réseau
+```
+
+| Option | Effet |
+| --- | --- |
+| `--distro alpine\|debian` | image de la VM (`exec`) |
+| `--timeout S` | délai de la commande, 120 s au plus (`exec`) |
+
+`exec` rend le code de retour de la commande invitée. Voir [Bac à sable](/core/sandbox).
+
 ## Éditeur web du Core
 
 ```bash

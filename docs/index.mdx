@@ -60,6 +60,17 @@ AGENT SOC_ANALYST {
   </Card>
 </Columns>
 
+## Nouveautés de la v1.18
+
+<Columns cols={2}>
+  <Card title="Un monde jetable où agir" icon="box" href="/core/sandbox">
+    `agentl.sandbox` démarre une VM Linux (unkernel, Linux en WebAssembly) en mémoire, **sans réseau**, restaurable par snapshot en une fraction de seconde. L’hôte y exécute ses outils et y relit ses capteurs ; le `.agent` garde la décision.
+  </Card>
+  <Card title="agentl sandbox" icon="terminal" href="/reference/cli">
+    `install` pose le SDK unkernel à version et empreinte épinglées, `status` dit ce qui manque, `exec -- uname -a` lance une commande dans une VM neuve. Exemple : `unkernel_probe`, contre-factuels compris.
+  </Card>
+</Columns>
+
 ## Nouveautés de la v1.17
 
 <Columns cols={2}>
@@ -189,7 +200,7 @@ AGENT SOC_ANALYST {
 </Columns>
 
 <Note>
-  Le paquet est numéroté 1.17.0. Le [banc comparatif](/core/benchmarks) confronte ces garanties à LangGraph, PydanticAI et CrewAI.
+  Le paquet est numéroté 1.18.0. Le [banc comparatif](/core/benchmarks) confronte ces garanties à LangGraph, PydanticAI et CrewAI.
 </Note>
 
 ## Deux façons de travailler

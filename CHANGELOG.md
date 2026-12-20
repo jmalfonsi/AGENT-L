@@ -4,6 +4,38 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.3/).
 Versionnage sémantique : la **grammaire du langage** est l'API publique, au
 même titre que les codes de diagnostic `V…` / `W…` / `E…` / `B…`.
 
+## [1.18.0] — 2026-12-20 · un monde jetable où agir
+
+### Ajouté — `agentl.sandbox` : une VM Linux jetable pour les hôtes
+
+- **`agentl.sandbox.UnkernelVM`** démarre une VM Linux (Alpine ou Debian
+  arm64) qui tourne dans [unkernel](https://github.com/pithings/unkernel),
+  Linux compilé en WebAssembly : en mémoire, **sans réseau**, détruite avec
+  le processus. `boot`, `exec`/`sh`, `snapshot`, `restore`, `drop`. Un hôte y
+  fait agir ses outils au lieu de la machine réelle ; ses capteurs relisent
+  l'état dans la VM. Le module ne décide rien : il rend des faits ou lève
+  `BridgeError`.
+- **Pont Node livré dans le paquet** (`agentl/sandbox/bridge/vm_bridge.mjs`),
+  avec ses bornes non négociables : aucune option réseau acceptée, une requête
+  à la fois, `exec` tué au bout de 30 s par défaut (120 s au plus), sortie
+  limitée à 1 Mio par flux, 8 snapshots au plus (au-delà : refus, jamais
+  d'éviction silencieuse), VM arrêtée quand l'hôte meurt.
+- **`agentl sandbox install | status | exec`.** Le SDK unkernel est un paquet
+  npm : `install` le pose une fois (`npm ci --ignore-scripts`, version et
+  empreinte épinglées par `bridge/package-lock.json`) dans
+  `~/.cache/agentl/sandbox/`. `exec -- uname -a` lance une commande dans une
+  VM neuve et rend son code de retour. Exige Node ≥ 24.20.
+- **Le cœur reste sans dépendance** : rien n'importe `agentl.sandbox` hors de
+  l'hôte qui le choisit.
+- **Exemple `unkernel_probe`** : point de restauration → sonde → restauration →
+  clôture ; `NEVER run_probe WHEN vm.baseline != yes`,
+  `NEVER finish_workflow WHEN vm.dirty == yes`, défendues par scénario ;
+  contre-factuels `UNKERNEL_PROBE_INJECT=lose_baseline | stuck_restore | no_vm`.
+
+Contrat d'auteur 2.20.0 (CLI étendue, grammaire inchangée).
+`tests/test_sandbox.py` : 17 tests, dont 10 contre une vraie VM (ignorés sans
+Node ≥ 24.20 ni SDK).
+
 ## [1.17.0] — non publié · le cœur fiabilisé
 
 Première étape de la revue du cœur du langage : analyser, fiabiliser,

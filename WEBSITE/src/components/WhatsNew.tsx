@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import {
   Sparkles, ShieldCheck, EyeOff, PlugZap, Infinity as InfinityIcon, Plug,
   Timer, Network, Crosshair, FileSignature, AlertTriangle, Trash2, ArrowRight,
-  KeyRound, DatabaseBackup, Fingerprint, Workflow, Scale, Gavel, Gauge, Dna
+  KeyRound, DatabaseBackup, Fingerprint, Workflow, Scale, Gavel, Gauge, Dna, Box
 } from 'lucide-react';
 import { AgentLText } from './AgentLLogo';
 
@@ -52,6 +52,22 @@ const TONES: Record<Entry['tone'], { chip: string; border: string; icon: string 
 };
 
 const ENTRIES: Entry[] = [
+  {
+    version: 'v1.18',
+    tag: 'Monde jetable',
+    tone: 'cyan',
+    icon: Box,
+    title: "Un agent qui agit sur une machine peut s'essayer pour de vrai — dans une VM jetable, sans réseau",
+    spec: 'SPEC §48',
+    body:
+      "agentl.sandbox démarre une VM Linux (unkernel, Linux compilé en WebAssembly) en mémoire, sans réseau, " +
+      "restaurable par snapshot en une fraction de seconde. L'hôte y exécute ses outils et y relit ses capteurs ; " +
+      "le .agent garde la décision. agentl sandbox install pose le SDK à version épinglée, exec lance une commande " +
+      "dans une VM neuve. L'exemple unkernel_probe ne sonde jamais sans point de restauration confirmé et ne se " +
+      "déclare jamais fini tant que la VM, relue de l'intérieur, est sale.",
+    snippet: `NEVER run_probe       WHEN vm.baseline != yes
+NEVER finish_workflow WHEN vm.dirty == yes   // relu DANS la VM`
+  },
   {
     version: 'v1.17',
     tag: 'Cœur fiabilisé',

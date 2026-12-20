@@ -1,0 +1,89 @@
+---
+title: "Bac à sable : une VM jetable"
+description: "Faire agir un hôte dans une VM Linux sans réseau, restaurable par snapshot."
+icon: "box"
+---
+
+Un agent qui agit sur une machine réelle ne peut être essayé qu'en vrai. `agentl.sandbox` lui donne un monde **jetable** : une VM Linux qui tourne dans [unkernel](https://github.com/pithings/unkernel) (Linux compilé en WebAssembly), en mémoire, **sans réseau**, et qu'un snapshot remet dans son état de départ en une fraction de seconde.
+
+La VM ne change rien au partage des rôles : l'hôte y exécute ses outils et y relit ses capteurs, le `.agent` décide.
+
+## Installer
+
+Node ≥ 24.20 est requis. Le SDK unkernel est un paquet npm : il n'est pas dans la roue Python.
+
+```bash
+agentl sandbox install     # une fois : npm ci --ignore-scripts, version épinglée
+agentl sandbox status      # Node, SDK épinglé, SDK installé (code 1 s'il manque)
+agentl sandbox exec -- uname -a
+```
+
+`install` pose le pont dans `~/.cache/agentl/sandbox/unkernel-<empreinte du verrou>` (`$AGENTL_SANDBOX_HOME` le remplace). La version et l'empreinte SHA-512 de l'archive viennent de `agentl/sandbox/bridge/package-lock.json`. Au premier démarrage, l'image Alpine est téléchargée et gardée dans `~/.cache/unkernel`. `$AGENTL_SANDBOX_NODE` désigne un autre Node.
+
+## Dans un hôte
+
+```python
+from agentl import Host, Symbol
+from agentl.sandbox import BridgeError, UnkernelVM
+
+vm = UnkernelVM()
+vm.boot()                                   # alpine, 512 Mio, 1 vCPU
+
+host = Host()
+host.sensors["vm.dirty"] = lambda: Symbol(
+    "yes" if vm.sh("test -e /home/user/marque").exit_code == 0 else "no")
+host.tools["take_baseline"] = lambda: {"snapshot_id": vm.snapshot()}
+host.tools["restore_baseline"] = lambda snapshot_id: vm.restore(snapshot_id)
+```
+
+| Méthode | Rend |
+| --- | --- |
+| `boot(distro="alpine", memory_mib=512, cpus=1)` | `distro`, `bootMs`, `network` (toujours `false`) |
+| `exec(cmd, args, user=, cwd=, env=, input=, timeout_ms=30000)` | `ExecResult(stdout, stderr, exit_code, signal, ms)` |
+| `sh(script, …)` | `exec("sh", ["-c", script], …)` |
+| `snapshot()` | identifiant (`s1`, `s2`…) ; la VM continue de tourner |
+| `restore(id)` | la VM est remplacée par l'état du snapshot, qui reste réutilisable |
+| `drop(id)` | `True` si le snapshot existait |
+| `ping()` | `running`, `snapshots` |
+| `close()` / `with UnkernelVM() as vm` | arrête la VM et le pont |
+
+Un code de retour non nul est un **résultat**, pas une erreur. `BridgeError` porte un `code` : `ENOVM` (pas de VM), `EINVAL` (requête hors limites), `EBUSY` (VM déjà démarrée), `ENOENT` (snapshot, Node ou SDK absent), `ENOSPC` (trop de snapshots), `EREMOTE` (programme introuvable dans la VM), `ETIMEDOUT` (pont figé, alors tué).
+
+Le module ne décide rien. Un démarrage raté se rend en fait (`vm.ready = no`) et le programme le traite.
+
+## Ce que le pont garantit
+
+Quoi que demande l'hôte :
+
+- la VM n'a **jamais** de réseau : aucune option réseau n'est acceptée ;
+- une seule VM, requêtes traitées une par une, dans l'ordre ;
+- `exec` est tué au bout de 30 s par défaut, 120 s au plus ; sa sortie est limitée à 1 Mio par flux ;
+- au plus 8 snapshots : au-delà, refus, jamais d'éviction silencieuse ;
+- quand l'hôte meurt, la VM est arrêtée et le pont sort.
+
+## L'exemple `unkernel_probe`
+
+`examples/unkernel_probe.agent` enchaîne point de restauration → sonde → restauration → clôture, une étape par tick. Deux règles, chacune défendue par un `SCENARIO` :
+
+```agentl
+NEVER run_probe       WHEN vm.baseline != yes   // snapshot confirmé par le pont
+NEVER finish_workflow WHEN vm.dirty == yes      // relu DANS la VM
+```
+
+```bash
+agentl run examples/unkernel_probe.agent --record /tmp/probe.json
+UNKERNEL_PROBE_INJECT=lose_baseline agentl run examples/unkernel_probe.agent   # no_baseline
+UNKERNEL_PROBE_INJECT=stuck_restore agentl run examples/unkernel_probe.agent   # left_dirty
+UNKERNEL_PROBE_INJECT=no_vm         agentl run examples/unkernel_probe.agent   # vm_unavailable
+```
+
+<Warning>
+Un appel refusé par la politique n'interrompt pas le plan qui le contient : les étapes suivantes s'exécutent. D'où un plan par étape, chaînés par des faits relus.
+</Warning>
+
+## Limites
+
+- **L'isolation n'est pas auditée.** Le pont Node tourne avec les droits de l'utilisateur. Pour du code hostile, le lancer en plus dans un bac à sable du système (bwrap).
+- Le guest est **arm64** et émulé : `apk add` ou une suite de tests prennent des secondes.
+- L'Alpine de base n'a ni `iptables` ni `python3`.
+- Un snapshot pèse environ 25 Mio pour une VM de 512 Mio.
