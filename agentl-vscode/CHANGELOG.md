@@ -1,5 +1,18 @@
 # Journal des changements — extension VS Code AGENT-L
 
+## [1.5.0] — 2026-12-20
+
+### Modifié
+- **Les fiches de survol et de complétion suivent le langage 1.18.**
+  `DELEGATE` documente la délégation à un agent AGENT-L (v1.16 : `AGENT`,
+  `GRANT`, `MAX_TICKS`, `MAX_DEPTH`) ; `VERIFY` montre sa forme réelle
+  (`VERIFY { condition }`, `ON FAIL`) au lieu d'un `CONDITION` obligatoire.
+- **Nouvelles fiches** : `JUDGE` (`CHOICE`, `ABSTAIN BELOW`), `FOREACH`
+  et `SCENARIO`.
+- Le gabarit `AGENT` propose un nom en minuscules, comme l'exige la
+  convention que l'extension contrôle elle-même.
+- Le réglage `agentl.enableVerify` décrit les théorèmes T1–T9, pas « 5 ».
+
 ## [1.4.0] — 2026-10-17
 
 ### Corrigé

@@ -2,7 +2,7 @@
   "name": "agentl-vscode",
   "displayName": "AGENT-L Language Support",
   "description": "Coloration syntaxique, contrôle des majuscules réservées et vérification statique (check / verify / test) pour le langage agentique AGENT-L",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "publisher": "agentl",
   "engines": {
     "vscode": "^1.80.0"
@@ -48,7 +48,7 @@
         "agentl.enableVerify": {
           "type": "boolean",
           "default": true,
-          "description": "Exécuter 'agentl verify' (démonstration des 5 théorèmes, T5 compris) à la sauvegarde"
+          "description": "Exécuter 'agentl verify' (théorèmes T1–T9) à la sauvegarde"
         }
       }
     }

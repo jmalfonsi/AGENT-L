@@ -76,8 +76,8 @@ const RESERVED_KEYWORDS = new Set([
 const AGENTL_DOCS = {
     "AGENT": {
         description: "Déclare une instance d'agent autonome.",
-        syntax: "AGENT <Nom> {\n  VERSION \"1.2\"\n  DESCRIPTION \"...\"\n}",
-        snippet: "AGENT ${1:Name} {\n\tVERSION \"1.2\"\n\tDESCRIPTION \"${2:Description}\"\n\n\tGOAL ${3:main_goal} { MAINTAIN ${4:condition} }\n\n\t$0\n}"
+        syntax: "AGENT <nom_en_minuscules> {\n  VERSION \"1.2\"\n  DESCRIPTION \"...\"\n}",
+        snippet: "AGENT ${1:agent_name} {\n\tVERSION \"1.2\"\n\tDESCRIPTION \"${2:Description}\"\n\n\tGOAL ${3:main_goal} { MAINTAIN ${4:condition} }\n\n\t$0\n}"
     },
     "GOAL": {
         description: "Objectif de l'agent (MAINTAIN ou ACHIEVE).",
@@ -116,13 +116,28 @@ const AGENTL_DOCS = {
     },
     "VERIFY": {
         description: "Re-perçoit le monde réel post-action pour valider le résultat.",
-        syntax: "VERIFY \"libellé\" {\n  CONDITION <condition>\n}",
-        snippet: "VERIFY \"${1:label}\" {\n\tCONDITION ${2:condition}\n}"
+        syntax: "VERIFY [\"libellé\"] { <condition> [ON FAIL <branche>] }",
+        snippet: "VERIFY { ${1:condition} }"
     },
     "DELEGATE": {
-        description: "Sous-traite de façon synchrone dans un STEP à un sous-agent.",
-        syntax: "DELEGATE <sous_agent> {\n  TASK \"...\"\n  EXPECT { resultat }\n}",
-        snippet: "DELEGATE ${1:subagent_name} {\n\tTASK \"${2:task_description}\"\n\tINPUT { ${3:input_arg} }\n\tEXPECT { ${4:expected_output} }\n}"
+        description: "Sous-traite de façon synchrone dans un STEP. Depuis la v1.16, `AGENT` désigne un fichier .agent enfant et `GRANT` les seuls outils du parent qu'il peut appeler, sous le plafond de politique du parent.",
+        syntax: "DELEGATE <nom> {\n  TASK \"...\"\n  AGENT \"enfant.agent\"\n  GRANT { outil }\n  INPUT { arg }\n  EXPECT { resultat }\n  MAX_TICKS 6\n  MAX_DEPTH 1\n}",
+        snippet: "DELEGATE ${1:name} {\n\tTASK \"${2:task_description}\"\n\tAGENT \"${3:child.agent}\"\n\tGRANT { ${4:tool} }\n\tINPUT { ${5:input_arg} }\n\tEXPECT { ${6:expected_output} }\n\tMAX_TICKS ${7:6}\n}"
+    },
+    "JUDGE": {
+        description: "Jugement fermé (v1.10) : la question et le sens de chaque réponse partent au modèle ; la probabilité entre dans l'état (`judge.<champ>.p`). NOUL, CHOICE ou SCORE ; `ABSTAIN BELOW` rend le champ absent sous le seuil.",
+        syntax: "JUDGE \"titre\" {\n  USING { chemin }\n  champ: CHOICE \"question\" {\n    option: \"sens\"\n  } ABSTAIN BELOW 0.80 DEFAULT option\n}",
+        snippet: "JUDGE \"${1:title}\" {\n\tUSING { ${2:path} }\n\t${3:field}: CHOICE \"${4:question}\" {\n\t\t${5:option}: \"${6:meaning}\"\n\t} ABSTAIN BELOW ${7:0.80} DEFAULT ${8:option}\n}"
+    },
+    "FOREACH": {
+        description: "Itère sur une collection perçue, borné par MAX.",
+        syntax: "FOREACH <x> IN <collection> MAX 50 {\n  ...\n}",
+        snippet: "FOREACH ${1:item} IN ${2:collection} MAX ${3:50} {\n\t$0\n}"
+    },
+    "SCENARIO": {
+        description: "Critère d'acceptation joué par `agentl test` sur le monde déclaré : état initial, attentes, borne.",
+        syntax: "SCENARIO <nom> {\n  GIVEN { chemin = valeur }\n  EXPECT { condition } WITHIN 3\n}",
+        snippet: "SCENARIO ${1:name} {\n\tGIVEN {\n\t\t${2:path} = ${3:value}\n\t}\n\tEXPECT {\n\t\t${4:condition}\n\t} WITHIN ${5:3}\n}"
     },
     "MESSAGE": {
         description: "Émet un message asynchrone vers un autre agent.",
