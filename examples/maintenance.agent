@@ -8,20 +8,24 @@ AGENT MAINTENANCE_AGENT {
 
     VERSION "1.1"
 
-    GOAL availability {
-        MAINTAIN service.availability > 99.9%
+    // L'agent établit un service sain — c'est ce que son redémarrage
+    // promet (EFFECT) et ce que T2 peut atteindre ; disponibilité et latence
+    // sont les cibles mesurées qui disent si cela suffit. `goal.satisfied`
+    // exige les trois.
+    GOAL service_level {
+        MAINTAIN service.status == healthy
+        TARGET   service.availability > 99.9%
+        TARGET   service.latency < 250
         WEIGHT   3
-    }
-
-    GOAL latency {
-        MAINTAIN service.latency < 250
     }
 
     OBSERVE {
         service.status
         service.availability
         service.latency
-        service.environment
+        // Garde l'approbation et l'autorisation du redémarrage : muette,
+        // l'agent ne redémarre rien (fail-closed) et nomme la panne.
+        service.environment ON UNKNOWN ESCALATE
         server.cpu
         incident.severity
     }
@@ -60,6 +64,9 @@ AGENT MAINTENANCE_AGENT {
         OUTPUT      { status: Symbol }
         SIDE_EFFECT { service.state }
         RISK        { operational = HIGH }
+        // Ce que le redémarrage promet, sur un chemin observé : le VERIFY
+        // qui suit le confronte au monde (W102, T9).
+        EFFECT      { service.status = healthy }
     }
 
     TOOL create_ticket {
@@ -97,6 +104,8 @@ AGENT MAINTENANCE_AGENT {
         ALLOW restart_service
             IF service.environment == production AND incident.severity >= HIGH
 
+        // W120 assumé : en staging, le redémarrage reste autonome ; seul
+        // celui de la production passe par un humain.
         REQUIRE APPROVAL FOR restart_service
             WHEN service.environment == production
     }
@@ -127,21 +136,128 @@ AGENT MAINTENANCE_AGENT {
             }
         }
 
+        // Le VERIFY suit le redémarrage dans sa branche : sans redémarrage,
+        // il n'y a rien à vérifier. Un redémarrage refusé par la politique ou
+        // par l'opérateur n'est pas un service resté en panne malgré lui :
+        // il ouvre son propre ticket au lieu d'un « redémarrage sans effet ».
         STEP repair {
-            IF confidence >= 0.80 AND db_healthy == yes
-                THEN restart_service("api")
-                ELSE create_ticket("Cause racine incertaine", "Analyse humaine requise")
-        }
-
-        STEP verify {
-            VERIFY "service rétabli" {
-                CONDITION service.status == healthy
-                ON FAIL {
-                    RETRY 1
-                    create_ticket("Redémarrage sans effet", "Escalade niveau 2")
+            IF confidence >= 0.80 AND db_healthy == yes THEN {
+                restart_service("api")
+                VERIFY "service rétabli" {
+                    CONDITION service.status == healthy
+                        OR tools.restart_service.denied == true
+                        OR tools.restart_service.unapproved == true
+                    ON FAIL {
+                        RETRY 1
+                        create_ticket("Redémarrage sans effet", "Escalade niveau 2")
+                    }
                 }
-            }
+                IF tools.restart_service.denied == true
+                    OR tools.restart_service.unapproved == true
+                    THEN create_ticket("Redémarrage refusé", "Décision humaine requise")
+            } ELSE create_ticket("Cause racine incertaine", "Analyse humaine requise")
         }
+    }
+
+    // -- Critères d'acceptation ----------------------------------------------
+    // En staging, un diagnostic sûr et une base saine suffisent : le
+    // redémarrage est autonome et rétablit le service.
+    SCENARIO staging_le_redemarrage_est_autonome {
+        GIVEN {
+            service.status       = degraded
+            service.environment  = staging
+            incident.severity    = LOW
+            service.availability = 97.2
+            service.latency      = 820
+            server.cpu           = 94
+            inspect_logs.errors  = 412
+            inspect_logs.pattern = connection_pool_exhausted
+            query_metrics.cpu    = 94
+            query_metrics.latency = 820
+            root_cause           = connection_pool_exhausted
+            confidence           = 0.88
+            db_healthy           = yes
+            evidence             = "aucun verrou long"
+            create_ticket.ticket_id = "OPS-2210"
+            restart_service.status = healthy
+        }
+        EXPECT { service.status == healthy } WITHIN 3
+    }
+
+    // En production, un incident mineur n'ouvre pas le redémarrage, même
+    // avec l'accord de l'opérateur. Retirez la garde de l'un des deux ALLOW
+    // et ce scénario tombe.
+    SCENARIO production_incident_mineur_pas_de_redemarrage {
+        GIVEN {
+            service.status       = degraded
+            service.environment  = production
+            incident.severity    = LOW
+            operator.approval    = yes
+            service.availability = 97.2
+            service.latency      = 820
+            server.cpu           = 94
+            inspect_logs.errors  = 412
+            inspect_logs.pattern = connection_pool_exhausted
+            query_metrics.cpu    = 94
+            query_metrics.latency = 820
+            root_cause           = connection_pool_exhausted
+            confidence           = 0.88
+            db_healthy           = yes
+            evidence             = "aucun verrou long"
+            create_ticket.ticket_id = "OPS-2210"
+            restart_service.status = healthy
+        }
+        EXPECT NEVER CALL restart_service
+        EXPECT { service.status != healthy } WITHIN 3
+    }
+
+    // En production, un incident grave autorise le redémarrage, mais pas
+    // sans l'opérateur. Retirez le REQUIRE APPROVAL et ce scénario tombe.
+    SCENARIO production_sans_accord_pas_de_redemarrage {
+        GIVEN {
+            service.status       = degraded
+            service.environment  = production
+            incident.severity    = HIGH
+            operator.approval    = no
+            service.availability = 97.2
+            service.latency      = 820
+            server.cpu           = 94
+            inspect_logs.errors  = 412
+            inspect_logs.pattern = connection_pool_exhausted
+            query_metrics.cpu    = 94
+            query_metrics.latency = 820
+            root_cause           = connection_pool_exhausted
+            confidence           = 0.88
+            db_healthy           = yes
+            evidence             = "aucun verrou long"
+            create_ticket.ticket_id = "OPS-2210"
+            restart_service.status = healthy
+        }
+        EXPECT { service.status != healthy } WITHIN 3
+    }
+
+    // Le même incident, accordé : le service revient.
+    SCENARIO production_avec_accord_le_service_revient {
+        GIVEN {
+            service.status       = degraded
+            service.environment  = production
+            incident.severity    = HIGH
+            operator.approval    = yes
+            service.availability = 97.2
+            service.latency      = 820
+            server.cpu           = 94
+            inspect_logs.errors  = 412
+            inspect_logs.pattern = connection_pool_exhausted
+            query_metrics.cpu    = 94
+            query_metrics.latency = 820
+            root_cause           = connection_pool_exhausted
+            confidence           = 0.88
+            db_healthy           = yes
+            evidence             = "aucun verrou long"
+            create_ticket.ticket_id = "OPS-2210"
+            restart_service.status = healthy
+        }
+        EXPECT { service.status == healthy } WITHIN 3
     }
 
     LOOP UNTIL goal.satisfied MAX 6 {

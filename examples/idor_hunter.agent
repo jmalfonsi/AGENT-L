@@ -25,10 +25,13 @@ AGENT IDOR_HUNTER {
 
     // -- Perception (fournie par l'hôte) ------------------------------------
     OBSERVE {
-        target.authorized        // porte de politique : yes/no depuis l'env
-        target.production        // cible de production ? yes/no
+        // Ces deux capteurs gardent l'interdit et l'approbation du sondage :
+        // muets, l'agent ne sonde pas (fail-closed) et nomme la panne.
+        target.authorized ON UNKNOWN ESCALATE   // porte de politique : yes/no depuis l'env
+        target.production ON UNKNOWN ESCALATE   // cible de production ? yes/no
         target.reachable         // la cible répond-elle ?
         baseline.status          // accès à SA propre ressource : ok/denied/error
+        probe.done               // un sondage a-t-il interrogé des références ? (T9)
         probe.total              // nb de références voisines sondées
         probe.foreign_count      // nb ayant renvoyé des données d'autrui
         probe.unauth_count       // nb accessibles sans contrôle d'accès
@@ -40,6 +43,14 @@ AGENT IDOR_HUNTER {
         assessment.status = pending  CONFIDENCE 0.10 SOURCE prior
         vulnerability     = unknown  CONFIDENCE 0.10 SOURCE prior
         severity          = unknown  CONFIDENCE 0.10 SOURCE prior
+        // Marqueurs d'avancement : « pas encore fait » est un fait posé
+        // (W135). Les règles DECIDE les comparent par `!=` ; sur un chemin
+        // absent, la comparaison serait vraie par ignorance. `probe.done`,
+        // lui, est perçu (OBSERVE).
+        baseline.done     = no       CONFIDENCE 1.00 SOURCE prior
+        finding.done      = no       CONFIDENCE 1.00 SOURCE prior
+        inconclusive.sent = no       CONFIDENCE 1.00 SOURCE prior
+        escalation.sent   = no       CONFIDENCE 1.00 SOURCE prior
     }
 
     // -- Mémoire ------------------------------------------------------------
@@ -70,7 +81,9 @@ AGENT IDOR_HUNTER {
         SIDE_EFFECT { target.http }
         RISK        { operational = HIGH }
         REQUIRES    { baseline.done == yes }
-        EFFECT      { probe.done = yes INTERNAL }
+        // Postcondition perçue, non INTERNAL : l'hôte publie `probe.done`,
+        // que le VERIFY du plan re-perçoit et que T9 peut démentir.
+        EFFECT      { probe.done = yes }
         COST        4
     }
 
@@ -117,6 +130,8 @@ AGENT IDOR_HUNTER {
             WHEN target.authorized == no
 
         // Sur une cible de production, un humain valide avant tout sondage.
+        // W120 assumé : hors production, une cible autorisée se sonde sans
+        // humain ; le mur absolu est le NEVER ci-dessus.
         REQUIRE APPROVAL FOR probe_references
             WHEN target.production == yes
     }
@@ -162,10 +177,13 @@ AGENT IDOR_HUNTER {
         STEP probe {
             probe_references()
         }
+        // Le sondage a eu lieu ET a réellement interrogé des références —
+        // les deux re-perçus après l'action. En échec, le gestionnaire global rejoue
+        // le plan une fois puis escalade : l'ancien `ON FAIL` relançait en
+        // plus un troisième sondage actif que rien ne vérifiait (W102).
         STEP confirm {
             VERIFY "le sondage a bien interrogé les références voisines" {
-                CONDITION probe.total > 0
-                ON FAIL { RETRY 1  probe_references() }
+                CONDITION probe.done == yes AND probe.total > 0
             }
         }
     }
@@ -221,6 +239,7 @@ AGENT IDOR_HUNTER {
         GIVEN {
             fetch_baseline.status = baseline.status
             record_inconclusive.logged = yes
+            notify_operator.delivered = yes
             probe.done = no
         }
         EXPECT { probe.done != yes } WITHIN 8

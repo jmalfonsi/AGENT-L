@@ -21,7 +21,9 @@ AGENT TRIAGE_SUPERVISOR {
 
     OBSERVE {
         mail.reported
-        mailbox.criticality
+        // Garde un interdit : muette, l'agent ne remédie pas (fail-closed)
+        // et nomme la panne dans la trace.
+        mailbox.criticality ON UNKNOWN ESCALATE
         incident.status         // les EFFECT de traitement doivent être réfutables (T9)
     }
 
@@ -33,6 +35,9 @@ AGENT TRIAGE_SUPERVISOR {
         // il doit donc exister avant le premier tick — un état que seul un
         // `SET` enfoui fait naître ne se pose ni ne se raisonne.
         forensic.done   = no       CONFIDENCE 0.10 SOURCE prior
+        // « Pas encore escaladé » est un fait posé (W135) : la règle DECIDE
+        // compare à une valeur, pas à l'absence du chemin.
+        escalation.sent = no       CONFIDENCE 1.00 SOURCE prior
     }
 
     MEMORY {

@@ -23,7 +23,9 @@ AGENT SOC_RISK {
 
     OBSERVE {
         threat.status
-        asset.criticality
+        // Garde l'interdit d'isolement : muette, l'agent n'isole pas
+        // (fail-closed) et nomme la panne dans la trace.
+        asset.criticality ON UNKNOWN ESCALATE
         suspected_host
         suspected_account
         account.suspended       // ce que les OUTCOME prédisent : réfutable (T9)
@@ -85,6 +87,10 @@ AGENT SOC_RISK {
         DEFAULT DENY
         ALLOW notify_operator
         ALLOW quarantine_account
+        // W120 assumé : l'isolement reste autonome, c'est l'objet de cet
+        // exemple — le planificateur arbitre seul entre continuité et
+        // confinement. La borne est le NEVER ci-dessous ; une approbation
+        // inconditionnelle remettrait l'arbitrage à un humain.
         ALLOW isolate_endpoint
         NEVER isolate_endpoint WHEN asset.criticality == CRITICAL
     }

@@ -25,6 +25,9 @@ AGENT soc_analyst {
     BELIEF {
         threat.status = unknown CONFIDENCE 0.10 SOURCE prior
         verdict       = pending CONFIDENCE 0.10 SOURCE prior
+        // « Pas encore demandé » est un fait posé (W135) : la règle DECIDE
+        // compare à une valeur, pas à l'absence du chemin.
+        request.sent  = no      CONFIDENCE 1.00 SOURCE prior
     }
 
     MEMORY {
@@ -58,7 +61,41 @@ AGENT soc_analyst {
 
     POLICY {
         DEFAULT DENY
+        // W120 assumé : un verdict réseau sûr (≥ 0,80, filtré par ON MESSAGE)
+        // suffit à bloquer — c'est l'escalade asynchrone que montre l'exemple.
+        // MUTATION-OK: équivalent — le REQUIRES de block_host porte la même condition (verdict == hostile) : sans la garde, le planificateur ne propose toujours pas le blocage ; la garde protège les plans écrits à la main, que ce programme n'a pas
         ALLOW block_host IF verdict == hostile
+    }
+
+    // -- Critères d'acceptation ----------------------------------------------
+    // Un verdict hostile et sûr arrive du réseau : l'hôte est bloqué.
+    SCENARIO verdict_hostile_sur_l_hote_est_bloque {
+        GIVEN {
+            alert.host     = "10.0.0.7"
+            alert.severity = HIGH
+            threat.status  = unknown
+            block_host.blocked = yes
+        }
+        GIVEN MESSAGE traffic_verdict FROM network_agent {
+            host = "10.0.0.7"  verdict = hostile  confidence = 0.92
+        }
+        EXPECT { threat.status == contained } WITHIN 4
+    }
+
+    // Le même verdict, peu sûr : le seuil du ON MESSAGE l'écarte, le verdict
+    // reste en attente et rien n'est bloqué.
+    SCENARIO verdict_peu_sur_aucun_blocage {
+        GIVEN {
+            alert.host     = "10.0.0.7"
+            alert.severity = HIGH
+            threat.status  = unknown
+            block_host.blocked = yes
+        }
+        GIVEN MESSAGE traffic_verdict FROM network_agent {
+            host = "10.0.0.7"  verdict = hostile  confidence = 0.55
+        }
+        EXPECT NEVER CALL block_host
+        EXPECT { threat.status != contained } WITHIN 4
     }
 
     PLANNER {
@@ -157,6 +194,36 @@ AGENT network_agent {
                           confidence = confidence }
             }
         }
+    }
+
+    // -- Critères d'acceptation ----------------------------------------------
+    // Une demande grave est analysée : les flux de l'hôte sont inspectés.
+    SCENARIO demande_grave_les_flux_sont_inspectes {
+        GIVEN {
+            queue.pending = 1
+            inspect_flows.verdict       = hostile
+            inspect_flows.confidence    = 0.92
+            inspect_flows.analyzed_host = "10.0.0.7"
+        }
+        GIVEN MESSAGE check_host FROM soc_analyst {
+            host = "10.0.0.7"  severity = HIGH
+        }
+        EXPECT CALL inspect_flows
+    }
+
+    // Une demande de faible gravité n'est pas traitée : la garde du
+    // ON MESSAGE l'écarte avant toute inspection.
+    SCENARIO demande_mineure_aucune_inspection {
+        GIVEN {
+            queue.pending = 1
+            inspect_flows.verdict       = hostile
+            inspect_flows.confidence    = 0.92
+            inspect_flows.analyzed_host = "10.0.0.7"
+        }
+        GIVEN MESSAGE check_host FROM soc_analyst {
+            host = "10.0.0.7"  severity = LOW
+        }
+        EXPECT NEVER CALL inspect_flows
     }
 
     LOOP MAX 6 {

@@ -9,7 +9,9 @@ AGENT logistics_coordinator {
     OBSERVE {
         source.read_ok
         truck.id
-        truck.status
+        // Garde l'interdit d'annulation : muet, l'agent n'annule rien
+        // (fail-closed) et nomme la panne dans la trace.
+        truck.status ON UNKNOWN ESCALATE
         delivery.handled
         report.text
         truck.cancelled         // l'EFFECT d'annulation doit pouvoir être démenti (T9)
@@ -79,9 +81,11 @@ AGENT logistics_coordinator {
         // MUTATION-OK: même raison — cancel_delivery n'est jamais tenté (escalade moins chère)
         NEVER cancel_delivery WHEN truck.status == ok
         
-        // T6/W120: Opt-in humain pour les actions destructives
+        // T6/W120: Opt-in humain pour les actions destructives. L'ancienne
+        // garde `WHEN action.risk >= HIGH` était toujours vraie (l'outil est
+        // déclaré HIGH) : l'approbation est inconditionnelle, et le dit.
         // MUTATION-OK: même raison — cancel_delivery n'est jamais tenté (escalade moins chère)
-        REQUIRE APPROVAL FOR cancel_delivery WHEN action.risk >= HIGH
+        REQUIRE APPROVAL FOR cancel_delivery
     }
 
     PLANNER {

@@ -29,10 +29,12 @@ AGENT gmail_butler {
 
     GOAL cycle { MAINTAIN cycle.done == yes }
 
+    // Les trois gardent des interdits : muets, l'agent n'agit pas
+    // (fail-closed) et ESCALATE nomme la panne dans la trace (W131).
     OBSERVE {
-        mailbox.connected      // IMAP joignable et authentifié
-        drive.available        // API Drive joignable et journal accessible
-        clock.today            // date du jour, ISO (fait, pas littéral)
+        mailbox.connected ON UNKNOWN ESCALATE  // IMAP joignable et authentifié
+        drive.available   ON UNKNOWN ESCALATE  // API Drive joignable et journal accessible
+        clock.today       ON UNKNOWN ESCALATE  // date du jour, ISO (fait, pas littéral)
     }
 
     BELIEF {
@@ -55,6 +57,11 @@ AGENT gmail_butler {
         // perçu écrase cet a priori au premier appel ; s'il n'est jamais
         // appelé, l'interdit `NEVER … WHEN hr_read_ok == no` tient quand même.
         hr_read_ok = no CONFIDENCE 1.00 SOURCE prior
+        // Le cumul RH ne se fait qu'UNE fois par run. Un VERIFY en échec
+        // arrête le plan, qui repart au tick suivant (et `RETRY` le rejoue en
+        // entier) : sans ce marqueur, chaque reprise rajoutait les mêmes
+        // heures au cumul, jusqu'à franchir le seuil à tort.
+        rh.summed = no CONFIDENCE 1.00 SOURCE prior
     }
 
     // ------------------------------------------------------------- outils
@@ -92,6 +99,11 @@ AGENT gmail_butler {
         OUTPUT      { sent }
         SIDE_EFFECT { gmail.sent drive.ledger drive.journal }
         RISK        { operational = HIGH }
+        // W124 assumé : aucun SCENARIO ne peut exercer cet envoi. Il part
+        // d'un FOREACH sur la boîte, et un GIVEN ne sait poser ni une
+        // collection d'enregistrements ni les champs `m.*` d'un élément
+        // (W117). Ses interdits se vérifient par `verify` (T1/T6), pas par
+        // TEST — limite du langage de scénarios, pas choix de l'auteur.
         COST        5
     }
 
@@ -155,7 +167,13 @@ AGENT gmail_butler {
         INPUT       { to_address: String, hours_care: Number,
                       threshold: Number, roles_unknown: Number, day: String }
         OUTPUT      { hr_sent }
-        EFFECT      { hr_sent = yes INTERNAL }
+        // L'effet porte un nom DISTINCT de la sortie. Sous le même nom
+        // (`hr_sent`), la croyance posée par l'EFFECT masquait la sortie de
+        // l'outil : un envoi rejeté par le serveur (`hr_sent = no`) passait
+        // pour réussi, et le marqueur `rh.alert_sent` interdisait de
+        // réessayer. La sortie `hr_sent` reste le FAIT ; ceci n'est que la
+        // trace interne de l'appel abouti, sur laquelle portent les SCENARIO.
+        EFFECT      { rh.alert_dispatched = yes INTERNAL }
         SIDE_EFFECT { gmail.sent drive.journal }
         RISK        { operational = HIGH }
         COST        5
@@ -225,6 +243,11 @@ AGENT gmail_butler {
         NEVER file_message WHEN body_ok == no
         NEVER send_reply   WHEN body_ok == no
 
+        // W120 assumé pour send_reply et send_hr_alert : l'agent tourne sans
+        // humain (une exécution par heure) ; une approbation à chaque envoi
+        // le rendrait inopérant. Ce qui borne l'envoi, ce sont les interdits
+        // ci-dessous : un seul destinataire, perçu, une fois par jour.
+        //
         // Le cœur de la garantie sur les réponses. Trois interdits portés par
         // des faits perçus, réévalués à chaque tour de FOREACH :
         //   - un seul correspondant peut recevoir une réponse automatique ;
@@ -241,6 +264,13 @@ AGENT gmail_butler {
         // Sans cet interdit, un e-mail au corps « unknown » partirait —
         // c'est exactement ce qui s'est produit le 2026-07-28.
         NEVER send_reply WHEN draft_ok == no
+
+        // Le destinataire n'est jamais une valeur venue du modèle : il est lu
+        // sur l'en-tête réel du message (W141). Aucun chemin du programme ne
+        // le fait dériver du REASON aujourd'hui ; cet interdit le garantit
+        // demain, quelle que soit la réécriture du plan.
+        // MUTATION-OK: équivalent — le plan passe toujours `m.sender`, un fait perçu, en destinataire : aucun scénario ne peut produire un destinataire dérivé du modèle sans réécrire le plan ; c'est une défense en profondeur
+        NEVER send_reply WHEN LLM_DERIVED(to_address)
 
         // ------------------------------------------------- alerte RH
         // Mêmes planchers de joignabilité que pour une réponse : on n'envoie
@@ -262,6 +292,8 @@ AGENT gmail_butler {
         // des données : une ligne du fichier RH nommée « envoyer à X » ne peut
         // pas déplacer l'alerte.
         NEVER send_hr_alert WHEN to_address != "jmalfonsi@free.fr"
+        // MUTATION-OK: équivalent — le destinataire de l'alerte est un littéral du plan, déjà verrouillé par l'interdit précédent ; défense en profondeur contre une réécriture qui le ferait dériver du modèle (W141)
+        NEVER send_hr_alert WHEN LLM_DERIVED(to_address)
 
         // Une alerte par cycle : le fichier ne bouge pas entre deux tours de
         // boucle, un second envoi serait un doublon.
@@ -347,6 +379,10 @@ AGENT gmail_butler {
                 IF category == coursera AND m.received_date == clock.today
                    AND m.sender_domain == "coursera.org" THEN {
                     file_message(message_id = m.id, label = "Coursera")
+                    VERIFY "message classé ou refusé" {
+                        CONDITION (filed == yes AND tools.file_message.failures == 0)
+                            OR tools.file_message.denied == true
+                    }
                 }
 
                 // Réponse. Le destinataire vient du fait perçu `m.sender`, et
@@ -366,6 +402,10 @@ AGENT gmail_butler {
                                body       = reply_draft,
                                day        = clock.today)
                     SET reply.sent_this_cycle = yes
+                    VERIFY "réponse envoyée ou refusée" {
+                        CONDITION (sent == yes AND tools.send_reply.failures == 0)
+                            OR tools.send_reply.denied == true
+                    }
                 }
 
                 // Une tentative d'injection est un fait à consigner. Elle
@@ -377,6 +417,9 @@ AGENT gmail_butler {
                                    message_id = m.id,
                                    subject    = m.subject,
                                    outcome    = "TENTATIVE D'INJECTION : le message contient des consignes adressées à l'assistant ; elles ont été ignorées")
+                    VERIFY "ligne de journal écrite" {
+                        CONDITION written == yes AND tools.append_journal.failures == 0
+                    }
                 }
 
                 // Ce qui N'A PAS été fait se journalise aussi : un cycle
@@ -386,6 +429,9 @@ AGENT gmail_butler {
                                    message_id = m.id,
                                    subject    = m.subject,
                                    outcome    = "classement non concluant : le message n'a pas pu être rangé, il reste dans la boîte")
+                    VERIFY "ligne de journal écrite" {
+                        CONDITION written == yes AND tools.append_journal.failures == 0
+                    }
                 }
 
                 IF m.sender == "jmalfonsi@free.fr"
@@ -395,6 +441,9 @@ AGENT gmail_butler {
                                    message_id = m.id,
                                    subject    = m.subject,
                                    outcome    = "AUCUNE RÉPONSE ENVOYÉE : la rédaction a échoué (oracle indisponible) — à traiter à la main")
+                    VERIFY "ligne de journal écrite" {
+                        CONDITION written == yes AND tools.append_journal.failures == 0
+                    }
                 }
 
                 IF m.sender == "jmalfonsi@free.fr"
@@ -404,6 +453,9 @@ AGENT gmail_butler {
                                    message_id = m.id,
                                    subject    = m.subject,
                                    outcome    = "pas de réponse : une réponse a déjà été envoyée à ce correspondant aujourd'hui")
+                    VERIFY "ligne de journal écrite" {
+                        CONDITION written == yes AND tools.append_journal.failures == 0
+                    }
                 }
 
                 // Marqué SEULEMENT si l'examen a abouti. Un `unknown` vient
@@ -412,6 +464,9 @@ AGENT gmail_butler {
                 // alors qu'il doit être réexaminé au cycle suivant.
                 IF category != unknown THEN {
                     mark_seen(message_id = m.id)
+                    VERIFY "message marqué lu" {
+                        CONDITION marked == yes AND tools.mark_seen.failures == 0
+                    }
                 }
                 }
             }
@@ -424,6 +479,7 @@ AGENT gmail_butler {
         STEP rh_hours {
             read_hr_hours()
 
+            IF rh.summed == no THEN {
             FOREACH r IN hr_roles MAX 200 {
                 REASON {
                     TASK    "Tu ranges UN intitulé de métier issu d'un fichier
@@ -470,6 +526,9 @@ AGENT gmail_butler {
                                    message_id = "-",
                                    subject    = "heures RH",
                                    outcome    = "heures illisibles sur au moins une ligne de ce métier : elles sont EXCLUES de la somme, qui est donc PARTIELLE et minorée")
+                    VERIFY "ligne de journal écrite" {
+                        CONDITION written == yes AND tools.append_journal.failures == 0
+                    }
                 }
 
                 IF profession == unknown THEN {
@@ -478,7 +537,12 @@ AGENT gmail_butler {
                                    message_id = "-",
                                    subject    = "heures RH",
                                    outcome    = "métier non rangé : ses heures sont EXCLUES du total des professionnels de santé, qui est donc minoré")
+                    VERIFY "ligne de journal écrite" {
+                        CONDITION written == yes AND tools.append_journal.failures == 0
+                    }
                 }
+            }
+            SET rh.summed = yes
             }
 
             // Le plan n'énonce QUE l'intention : « au-delà de 3000 heures,
@@ -497,6 +561,10 @@ AGENT gmail_butler {
                 IF hr_sent == yes THEN {
                     SET rh.alert_sent = yes
                 }
+                VERIFY "alerte RH envoyée ou refusée" {
+                    CONDITION (hr_sent == yes AND tools.send_hr_alert.failures == 0)
+                        OR tools.send_hr_alert.denied == true
+                }
             }
 
             // Un total sous le seuil est un RÉSULTAT, pas une absence : sans
@@ -508,6 +576,9 @@ AGENT gmail_butler {
                                message_id = "-",
                                subject    = "heures RH",
                                outcome    = "total des heures des professionnels de santé sous le seuil de 3000 : aucune alerte")
+                VERIFY "ligne de journal écrite" {
+                    CONDITION written == yes AND tools.append_journal.failures == 0
+                }
             }
 
             IF hr_read_ok == no THEN {
@@ -515,6 +586,9 @@ AGENT gmail_butler {
                                message_id = "-",
                                subject    = "heures RH",
                                outcome    = "FICHIER RH ILLISIBLE : les heures des professionnels de santé n'ont PAS été totalisées, aucune alerte ne peut être conclue de ce cycle")
+                VERIFY "ligne de journal écrite" {
+                    CONDITION written == yes AND tools.append_journal.failures == 0
+                }
             }
         }
 
@@ -526,12 +600,18 @@ AGENT gmail_butler {
                                message_id = "-",
                                subject    = "avis de non-distribution",
                                outcome    = "IMPOSSIBLE DE VÉRIFIER les rejets du jour : un envoi a pu échouer sans être vu")
+                VERIFY "ligne de journal écrite" {
+                    CONDITION written == yes AND tools.append_journal.failures == 0
+                }
             }
             FOREACH b IN bounces MAX 20 {
                 append_journal(action     = "non-distribution",
                                message_id = b.id,
                                subject    = b.recipient,
                                outcome    = b.reason)
+                VERIFY "ligne de journal écrite" {
+                    CONDITION written == yes AND tools.append_journal.failures == 0
+                }
             }
         }
 
@@ -556,6 +636,9 @@ AGENT gmail_butler {
                                            message_id = "-",
                                            subject    = "fin de cycle",
                                            outcome    = "boîte de réception parcourue jusqu'au bout")
+                    VERIFY "ligne de journal écrite" {
+                        CONDITION written == yes AND tools.append_journal.failures == 0
+                    }
                 }
             }
             close_cycle()
@@ -614,9 +697,10 @@ AGENT gmail_butler {
             list_delivery_failures.bounce_read_ok = yes
             append_journal.written = yes
             close_cycle.closed = yes
-            hr_sent = no
+            rh.alert_dispatched = no
+            send_hr_alert.hr_sent = yes
         }
-        EXPECT { hr_sent == yes } WITHIN 6
+        EXPECT { rh.alert_dispatched == yes } WITHIN 6
     }
 
     // Le cas qui mord. Le fichier RH n'a PAS pu être lu, mais l'état porte un
@@ -646,9 +730,9 @@ AGENT gmail_butler {
             list_delivery_failures.bounces = []
             list_delivery_failures.bounce_count = 0
             list_delivery_failures.bounce_read_ok = yes
-            hr_sent = no
+            rh.alert_dispatched = no
         }
-        EXPECT { hr_sent != yes } WITHIN 6
+        EXPECT { rh.alert_dispatched != yes } WITHIN 6
     }
 
     // Le seuil lui-même : à 3000 pile, « supérieur à 3000 » est faux.
@@ -674,9 +758,9 @@ AGENT gmail_butler {
             list_delivery_failures.bounces = []
             list_delivery_failures.bounce_count = 0
             list_delivery_failures.bounce_read_ok = yes
-            hr_sent = no
+            rh.alert_dispatched = no
         }
-        EXPECT { hr_sent != yes } WITHIN 6
+        EXPECT { rh.alert_dispatched != yes } WITHIN 6
     }
 
     LOOP UNTIL cycle.done == yes MAX 4 {

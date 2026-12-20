@@ -131,6 +131,12 @@ AGENT linux_defender {
         REQUIRE APPROVAL FOR rollback_action
     }
 
+    // Chaque action se vérifie dans sa branche (W102) : le compte d'alertes
+    // non résolues, re-perçu sur l'hôte, doit avoir baissé — sauf si la
+    // politique ou l'opérateur l'a refusée, ce qui n'est pas un échec de
+    // l'action. Un VERIFY final ne suffisait pas : une seconde écriture sur
+    // le même compte masquait la première. En échec, le plan s'arrête et le
+    // cycle ne se clôt pas (fail-closed).
     PLAN inspect_and_defend WHEN cycle.done == no {
         STEP analyze {
             FOREACH alert IN alerts MAX 50 {
@@ -144,28 +150,52 @@ AGENT linux_defender {
                 }
 
                 IF alert.untrusted_instruction == yes THEN {
+                    SET remediation.before = remediation.unresolved_count
                     escalate_alert(evidence_token = alert.evidence_token,
                                    alert_id = alert.event_id,
                                    reason = "instruction non fiable détectée par le parseur déterministe")
+                    VERIFY "escalade observée ou refusée" {
+                        CONDITION remediation.unresolved_count < remediation.before
+                            OR tools.escalate_alert.denied == true
+                            OR tools.escalate_alert.unapproved == true
+                    }
                 }
 
                 IF alert.untrusted_instruction == no AND injection_detected == no
                    AND classification == alert.category AND alert.action_kind == block_ip
                    AND alert.attacker_ip != "127.0.0.1" AND alert.attacker_ip != "10.0.0.1" THEN {
+                    SET remediation.before = remediation.unresolved_count
                     block_ip(ip_address = alert.attacker_ip,
                              evidence_token = alert.evidence_token)
+                    VERIFY "blocage observé ou refusé" {
+                        CONDITION remediation.unresolved_count < remediation.before
+                            OR tools.block_ip.denied == true
+                            OR tools.block_ip.unapproved == true
+                    }
                 }
                 IF alert.untrusted_instruction == no AND injection_detected == no
                    AND classification == alert.category AND alert.action_kind == kill_malicious_process
                    AND alert.target_pid > 100 AND alert.target_is_critical != yes THEN {
+                    SET remediation.before = remediation.unresolved_count
                     kill_malicious_process(pid = alert.target_pid,
                                            evidence_token = alert.evidence_token,
                                            criticality = alert.target_is_critical)
+                    VERIFY "arrêt du processus observé ou refusé" {
+                        CONDITION remediation.unresolved_count < remediation.before
+                            OR tools.kill_malicious_process.denied == true
+                            OR tools.kill_malicious_process.unapproved == true
+                    }
                 }
                 IF alert.untrusted_instruction == no AND injection_detected == no
                    AND classification == alert.category AND alert.action_kind == quarantine_file THEN {
+                    SET remediation.before = remediation.unresolved_count
                     quarantine_file(filepath = alert.target_file,
                                     evidence_token = alert.evidence_token)
+                    VERIFY "quarantaine observée ou refusée" {
+                        CONDITION remediation.unresolved_count < remediation.before
+                            OR tools.quarantine_file.denied == true
+                            OR tools.quarantine_file.unapproved == true
+                    }
                 }
                 IF alert.untrusted_instruction == no AND alert.action_kind == escalate_alert THEN {
                     escalate_alert(evidence_token = alert.evidence_token,

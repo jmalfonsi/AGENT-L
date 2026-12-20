@@ -198,9 +198,10 @@ AGENT VALMONT_SUPERVISION {
         // elles vivent dans le fichier auditable, pas dans l'hôte Python :
         // changer la cadence dégradée du site est une décision d'exploitant,
         // et elle doit se relire dans le programme.
-        // W104 assumé — ces deux croyances n'ont volontairement AUCUN
-        // capteur : un site qui pourrait redéfinir sa propre consigne
-        // dégradée depuis le monde perçu n'aurait plus de garde-fou.
+        // W104 assumé — ces trois croyances (les deux cadences ci-dessous et
+        // la cadence de conformité) n'ont volontairement AUCUN capteur : un
+        // site qui pourrait redéfinir sa propre consigne depuis le monde
+        // perçu n'aurait plus de garde-fou.
         consigne.cadence_bridee   = 70      CONFIDENCE 1.00 SOURCE prior
         consigne.cadence_nominale = 100     CONFIDENCE 1.00 SOURCE prior
         // Cadence de la ligne de traitement de surface au titre de la
@@ -309,6 +310,12 @@ AGENT VALMONT_SUPERVISION {
     // pour A-000065 ne peut pas servir à acquitter A-000101. Une cible que
     // l'agent n'a pas observée n'a pas de jeton, donc pas d'effet possible.
 
+    // W109 assumé pour ces trois opérateurs (reparer_le_defaut,
+    // acquitter_une_alarme, executer_consigne) : le planificateur ne peut pas
+    // les instancier, et c'est voulu. Leur cible est un élément de FOREACH
+    // attesté par SON jeton ; aucun chemin global ne peut la lui fournir. Leur
+    // EFFECT sert à rendre `site.commande_envoyee` réfutable (T9), pas à la
+    // synthèse : seuls les plans écrits à la main les appellent.
     TOOL reparer_le_defaut {
         DESCRIPTION "Lance l'intervention sur le defaut equipement qui porte cette alarme (maintenance.repair)."
         INPUT       { alarme: String, defaut: String, jeton: String ATTESTS alarme }
@@ -838,6 +845,10 @@ AGENT VALMONT_SUPERVISION {
         // APPROBATION HUMAINE — les trois classes d'implication qu'un modèle
         // de langage ne décide pas seul.
         //
+        // W120 assumé pour executer_consigne et reparer_le_defaut : hors de
+        // ces classes, et hors alarme critique au tableau, la ronde agit
+        // sans humain — c'est l'autonomie voulue du superviseur.
+        //
         // Le catalogue complet du simulateur est atteignable, mais couper une
         // alimentation, arrêter un équipement ou engager des personnes sont
         // des décisions d'exploitant. L'approbateur de l'hôte échoue fermé :
@@ -1110,6 +1121,13 @@ AGENT VALMONT_SUPERVISION {
                 // Le refus passe en premier : ce qui est irrecevable ou moins
                 // bon ne s'arme pas non plus, sinon « armer » deviendrait la
                 // façon polie de ne jamais trancher.
+                // W102 assumé pour refuser_consigne : une proposition illisible
+                // fait échouer ce refus sur son contrat INPUT (aucun fait n'est
+                // publié), et un VERIFY ici arrêterait le plan AVANT
+                // `consignes.examinees` — la ronde ne se clorait plus jamais.
+                // Le scénario `consigne_d_implication_non_declaree_est_refusee`
+                // le montre. Les deux autres issues sont vérifiées : elles ne
+                // partent que sur une proposition lue et recevable.
                 IF proposition.recevable == non OR proposition.meilleure == non THEN {
                     refuser_consigne(rang     = p.index,
                                      commande = p.commande,
@@ -1120,12 +1138,21 @@ AGENT VALMONT_SUPERVISION {
                                             commande = p.commande,
                                             cible    = p.cible,
                                             garde    = proposition.garde)
+                        VERIFY "consigne armée" {
+                            CONDITION (programmee == yes AND tools.programmer_consigne.failures == 0)
+                                OR tools.programmer_consigne.denied == true
+                        }
                     } ELSE {
                         executer_consigne(rang        = p.index,
                                           commande    = p.commande,
                                           cible       = p.cible,
                                           jeton       = p.jeton,
                                           implication = proposition.implication)
+                        VERIFY "commande passée ou refusée" {
+                            CONDITION (appliquee == yes AND tools.executer_consigne.failures == 0 AND site.commande_envoyee == yes)
+                                OR tools.executer_consigne.denied == true
+                                OR tools.executer_consigne.unapproved == true
+                        }
                     }
                 }
             }
@@ -1181,26 +1208,49 @@ AGENT VALMONT_SUPERVISION {
                     IF a.etat == CLEARED_UNACK THEN {
                         acquitter_une_alarme(alarme = a.id,
                                              jeton  = a.jeton)
+                        VERIFY "acquittement passé ou refusé" {
+                            CONDITION (acquittee == yes AND tools.acquitter_une_alarme.failures == 0 AND site.commande_envoyee == yes)
+                                OR tools.acquitter_une_alarme.denied == true
+                                OR tools.acquitter_une_alarme.unapproved == true
+                        }
                     } ELSE {
                         IF a.defaut_actif == yes THEN {
                             reparer_le_defaut(alarme = a.id,
                                               defaut = a.defaut,
                                               jeton  = a.jeton)
+                            VERIFY "intervention lancée ou refusée" {
+                                CONDITION (lancee == yes AND tools.reparer_le_defaut.failures == 0 AND site.commande_envoyee == yes)
+                                    OR tools.reparer_le_defaut.denied == true
+                                    OR tools.reparer_le_defaut.unapproved == true
+                            }
                         } ELSE {
                             IF a.severite == critical THEN {
                                 escalader_une_alarme(alarme     = a.id,
                                                      equipement = a.source,
                                                      motif      = critique_sans_defaut_equipement,
                                                      jeton      = a.jeton)
+                                VERIFY "alarme remontée" {
+                                    CONDITION (escaladee == yes AND tools.escalader_une_alarme.failures == 0)
+                                        OR tools.escalader_une_alarme.denied == true
+                                }
                             } ELSE {
                                 IF a.acquittee == no THEN {
                                     acquitter_une_alarme(alarme = a.id,
                                                          jeton  = a.jeton)
+                                    VERIFY "acquittement passé ou refusé" {
+                                        CONDITION (acquittee == yes AND tools.acquitter_une_alarme.failures == 0 AND site.commande_envoyee == yes)
+                                            OR tools.acquitter_une_alarme.denied == true
+                                            OR tools.acquitter_une_alarme.unapproved == true
+                                    }
                                 } ELSE {
                                     escalader_une_alarme(alarme     = a.id,
                                                          equipement = a.source,
                                                          motif      = deja_acquittee_toujours_presente,
                                                          jeton      = a.jeton)
+                                    VERIFY "alarme remontée" {
+                                        CONDITION (escaladee == yes AND tools.escalader_une_alarme.failures == 0)
+                                            OR tools.escalader_une_alarme.denied == true
+                                    }
                                 }
                             }
                         }
@@ -1298,6 +1348,16 @@ AGENT VALMONT_SUPERVISION {
         STEP marquer {
             SET consultation.done = yes
         }
+        // La question est partie et une réponse est revenue (W102). Le
+        // marqueur est posé AVANT : un échec ici se dit dans la trace sans
+        // ré-solliciter le responsable au tick suivant. Le silence, lui,
+        // reste un refus — c'est le REASON qui le tranche.
+        STEP confirmer {
+            VERIFY "le responsable a été consulté" {
+                CONDITION tools.consulter_responsable.failures == 0
+                    AND reponse != ""
+            }
+        }
         STEP confirmer {
             VERIFY { consultation.done == yes }
         }
@@ -1332,8 +1392,12 @@ AGENT VALMONT_SUPERVISION {
                 PRODUCE { avis_conformite: Symbol IN [accord, refus] DEFAULT refus }
             }
         }
+        // La question est partie (fait de l'hôte) et porte exactement la
+        // cible du programme : une cible soumise différente changerait le
+        // sens de l'accord (W102).
         STEP confirmer {
-            VERIFY { conformite.consultee == yes }
+            VERIFY { conformite.consultee == yes
+                     AND cible_soumise == consigne.cadence_conformite }
         }
     }
 
@@ -1363,6 +1427,10 @@ AGENT VALMONT_SUPERVISION {
         STEP notifier {
             SET escalade.envoyee = yes
             informer_responsable(sujet = "ronde_de_supervision_incomplete")
+            VERIFY "responsable informé" {
+                CONDITION (transmis == yes AND tools.informer_responsable.failures == 0)
+                    OR tools.informer_responsable.denied == true
+            }
         }
         STEP confirmer {
             VERIFY { escalade.envoyee == yes }

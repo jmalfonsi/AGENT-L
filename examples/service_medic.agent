@@ -32,7 +32,9 @@ AGENT SERVICE_MEDIC {
         service.error_count
         service.log_tail
         system.load1
-        maintenance.window
+        // Garde l'interdit de redémarrage : muette, l'agent ne redémarre pas
+        // (fail-closed) et nomme la panne dans la trace.
+        maintenance.window ON UNKNOWN ESCALATE
     }
 
     BELIEF {
@@ -41,6 +43,9 @@ AGENT SERVICE_MEDIC {
         diagnosis.done = no      CONFIDENCE 0.10 SOURCE prior
         service_name   = unknown CONFIDENCE 0.10 SOURCE prior
         root_cause     = unknown CONFIDENCE 0.10 SOURCE prior
+        // « Pas encore escaladé » est un fait posé (W135) : la règle DECIDE
+        // compare à une valeur, pas à l'absence du chemin.
+        escalation.sent = no     CONFIDENCE 1.00 SOURCE prior
     }
 
     MEMORY {
@@ -123,6 +128,8 @@ AGENT SERVICE_MEDIC {
 
         // Sous 0.95 il faudrait un humain — mais le modèle calibré atteint
         // 0.967 quand tout concorde : l'agent gagne son autonomie.
+        // W120 assumé : cette approbation est conditionnelle exprès ; la
+        // rendre inconditionnelle retirerait à l'exemple son autonomie.
         // MUTATION-OK: équivalent avec ce modèle — le postérieur vaut ~0,77 (panne sans erreur) ou ~0,967 (avec) et n'atteint jamais [0,90 ; 0,95[, la seule zone où cette approbation s'appliquerait
         REQUIRE APPROVAL FOR restart_service
             WHEN P(service_crash) < 0.95

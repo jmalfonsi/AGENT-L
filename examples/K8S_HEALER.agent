@@ -16,8 +16,16 @@ AGENT K8S_HEALER {
         metrics.restart_count
         metrics.memory_usage
         metrics.error_rate
-        cluster.node_capacity
+        // Garde l'interdit de drain : muette, l'agent ne draine pas
+        // (fail-closed) et nomme la panne dans la trace.
+        cluster.node_capacity ON UNKNOWN ESCALATE
         app.status              // ce que les EFFECT de réparation prédisent (T9)
+        // Le service visé et le nœud suspect viennent de la supervision : ce
+        // sont des faits du cluster, pas des constantes du programme (W104).
+        // Les valeurs de BELIEF ne servent que d'a priori tant qu'aucune
+        // mesure n'est arrivée.
+        target_service
+        suspect_node
     }
 
     BELIEF {
@@ -78,8 +86,13 @@ AGENT K8S_HEALER {
     HYPOTHESIS traffic_spike {
         PRIOR 0.15
         EVIDENCE {
-            metrics.error_rate > 0.05           LIKELIHOOD 0.80 GIVEN_NOT 0.02
-            metrics.memory_usage > 0.85         LIKELIHOOD 0.70 GIVEN_NOT 0.20
+            // Taux d'erreur et pression mémoire montent ensemble sous la
+            // charge : deux symptômes d'une même cause, groupés pour ne pas
+            // double-compter (W114).
+            GROUP charge {
+                metrics.error_rate > 0.05       LIKELIHOOD 0.80 GIVEN_NOT 0.02
+                metrics.memory_usage > 0.85     LIKELIHOOD 0.70 GIVEN_NOT 0.20
+            }
             metrics.restart_count == 0          LIKELIHOOD 0.90 GIVEN_NOT 0.30
         }
         THRESHOLD 0.75
@@ -96,7 +109,13 @@ AGENT K8S_HEALER {
         ALLOW  drain_node       IF   P(memory_leak) >= 0.80
         // MUTATION-OK: même raison — drain_node n'est jamais tenté (restart_pod est moins cher)
         NEVER  drain_node       WHEN cluster.node_capacity == CRITICAL
-        REQUIRE APPROVAL FOR scale_deployment WHEN action.risk >= HIGH
+        // L'ancienne garde `WHEN action.risk >= HIGH` était toujours vraie
+        // (l'outil est déclaré HIGH) : l'approbation est inconditionnelle,
+        // et le dit.
+        REQUIRE APPROVAL FOR scale_deployment
+        // W120 assumé pour drain_node : au-delà de P(memory_leak) = 0,95,
+        // l'agent draine seul — c'est l'autonomie voulue de l'exemple, bornée
+        // par le NEVER sur la capacité du cluster.
         // MUTATION-OK: même raison — drain_node n'est jamais tenté (restart_pod est moins cher)
         REQUIRE APPROVAL FOR drain_node       WHEN P(memory_leak) < 0.95
     }

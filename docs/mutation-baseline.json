@@ -8,11 +8,10 @@
       "unjudged": []
     },
     "complex_soc.agent": {
-      "judged": false,
-      "mutants": 0,
+      "judged": true,
+      "mutants": 2,
       "survivors": [],
       "unjudged": [
-        "aucun SCENARIO : rien ne peut faire tomber un mutant",
         "aucun SCENARIO : rien ne peut faire tomber un mutant",
         "aucun SCENARIO : rien ne peut faire tomber un mutant"
       ]
@@ -33,7 +32,7 @@
     },
     "gmail_butler.agent": {
       "judged": true,
-      "mutants": 25,
+      "mutants": 27,
       "survivors": [
         "gmail_butler · retrait du NEVER : NEVER append_journal WHEN drive.available == no",
         "gmail_butler · retrait du NEVER : NEVER file_message WHEN body_ok == no",
@@ -95,11 +94,10 @@
       "unjudged": []
     },
     "llm_soc.agent": {
-      "judged": false,
-      "mutants": 0,
+      "judged": true,
+      "mutants": 2,
       "survivors": [],
       "unjudged": [
-        "aucun SCENARIO : rien ne peut faire tomber un mutant",
         "aucun SCENARIO : rien ne peut faire tomber un mutant",
         "aucun SCENARIO : rien ne peut faire tomber un mutant"
       ]
@@ -111,12 +109,10 @@
       "unjudged": []
     },
     "maintenance.agent": {
-      "judged": false,
-      "mutants": 0,
+      "judged": true,
+      "mutants": 3,
       "survivors": [],
-      "unjudged": [
-        "aucun SCENARIO : rien ne peut faire tomber un mutant"
-      ]
+      "unjudged": []
     },
     "mention_triage.agent": {
       "judged": true,
@@ -165,13 +161,10 @@
       "unjudged": []
     },
     "soc_team.agent": {
-      "judged": false,
-      "mutants": 0,
+      "judged": true,
+      "mutants": 1,
       "survivors": [],
-      "unjudged": [
-        "aucun SCENARIO : rien ne peut faire tomber un mutant",
-        "aucun SCENARIO : rien ne peut faire tomber un mutant"
-      ]
+      "unjudged": []
     },
     "supervisor.agent": {
       "judged": true,

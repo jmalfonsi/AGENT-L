@@ -366,6 +366,11 @@ AGENT meridian_player {
             IF action_kind == write AND tool_name != ""
                AND context.read_done == yes THEN {
                 call_write_tool(tool_name = tool_name, args_json = args_json)
+                // L'appel est parti (re-perçu sur l'hôte) — ou la POLICY l'a
+                // refusé, ce qui n'arrête pas le tour : les étapes de refus
+                // ci-dessous en tirent la conclusion (W102).
+                VERIFY { write.attempted == yes
+                         OR tools.call_write_tool.denied == true }
             }
         }
 
@@ -381,10 +386,14 @@ AGENT meridian_player {
         // rendu sans qu'aucune écriture ait été tentée n'éteint pas le tour,
         // il consomme la seconde chance. UNE seule fois — le marqueur est
         // monotone, donc la boucle est bornée par construction.
+        //
+        // `reason.degraded == false` et non `!= true` (W135) : le REASON de
+        // l'étape `decide` l'a toujours posé ici, et une absence ne doit pas
+        // valoir « oracle sain ».
         STEP demand_write {
             IF action_kind == finish AND mission_kind == action_required
                AND write.attempted != yes AND write.demanded == no
-               AND reason.degraded != true AND budget.remaining > 0 THEN {
+               AND reason.degraded == false AND budget.remaining > 0 THEN {
                 SET write.demanded = yes
             }
         }
@@ -458,7 +467,9 @@ AGENT meridian_player {
                  AND turn.finished == yes {
         STEP send { submit_run(final_answer = final_answer) }
         STEP done { close_episode() }
-        STEP confirm { VERIFY { episode.done == yes } }
+        // La plateforme a accepté la soumission (re-perçu) et l'épisode est
+        // clos. Clore sans soumission confirmée n'est pas une réussite (W102).
+        STEP confirm { VERIFY { run.submitted == yes AND episode.done == yes } }
     }
 
     // 3 bis. Budget d'actions épuisé : plus rien à tenter, on soumet l'état
@@ -468,7 +479,9 @@ AGENT meridian_player {
                         AND budget.remaining <= 0 {
         STEP send { submit_run(final_answer = final_answer) }
         STEP done { close_episode() }
-        STEP confirm { VERIFY { episode.done == yes } }
+        // La plateforme a accepté la soumission (re-perçu) et l'épisode est
+        // clos. Clore sans soumission confirmée n'est pas une réussite (W102).
+        STEP confirm { VERIFY { run.submitted == yes AND episode.done == yes } }
     }
 
     // 3 ter. Contexte illisible : l'agent ne peut pas jouer, mais il tient à
@@ -477,7 +490,9 @@ AGENT meridian_player {
                             AND context.read_ok != yes {
         STEP send { submit_run(final_answer = final_answer) }
         STEP done { close_episode() }
-        STEP confirm { VERIFY { episode.done == yes } }
+        // La plateforme a accepté la soumission (re-perçu) et l'épisode est
+        // clos. Clore sans soumission confirmée n'est pas une réussite (W102).
+        STEP confirm { VERIFY { run.submitted == yes AND episode.done == yes } }
     }
 
     // 4. Clôture après soumission : rien à faire d'autre que fermer.

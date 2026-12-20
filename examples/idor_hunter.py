@@ -329,4 +329,8 @@ def build():
         from agentl import MockLLM
         llm = MockLLM({"severity": Symbol("high"),
                        "recommendation": "Controle d'acces cote serveur."})
+    # Un fait, pas un jugement : le sondage a-t-il relevé au moins une
+    # référence ? Le VERIFY du .agent le re-perçoit au lieu de croire la
+    # postcondition déclarée de probe_references.
+    h.sensors["probe.done"] = lambda: Symbol("yes" if state["rows"] else "no")
     return h, llm

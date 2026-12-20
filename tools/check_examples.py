@@ -15,7 +15,6 @@ NEGATIVE_EXAMPLES = {"broken", "unsafe", "gmail_butler_naif"}
 # Dette historique explicite : toute autre suite vide doit faire échouer TEST.
 EMPTY_EXAMPLES = {
     "complex_soc", "forensic", "llm_soc",
-    "maintenance", "soc_team",
 }
 
 

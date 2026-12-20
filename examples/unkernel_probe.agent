@@ -107,6 +107,12 @@ AGENT unkernel_probe {
 
   // La sonde est une décision du programme, pas de l'hôte : l'hôte
   // l'exécute telle quelle dans la VM et n'en rend que le code de retour.
+  // Les VERIFY doivent tenir aussi dans les runs de panne (autoloop compte
+  // tout VERIFY en échec comme une faute) : ils contrôlent ce que l'outil a
+  // fait, la POLICY garde la décision. Sonde : elle a laissé sa marque dans la
+  // VM, ou elle a été refusée faute de point de restauration. Restauration :
+  // l'état d'après a bien été relu DANS la VM (propre ou sale : la POLICY
+  // tranche, `NEVER finish_workflow WHEN vm.dirty == yes`).
   PLAN probe
     WHEN vm.ready == yes
       AND baseline.attempted == yes
@@ -114,6 +120,7 @@ AGENT unkernel_probe {
       AND run.result == pending
   {
     STEP run { run_probe("uname -a; id; ls /") }
+    STEP check { VERIFY vm.dirty == yes OR vm.baseline != yes }
   }
 
   PLAN restore
@@ -121,6 +128,7 @@ AGENT unkernel_probe {
       AND restore.attempted != yes
   {
     STEP back { restore_baseline() }
+    STEP check { VERIFY vm.dirty IN [yes, no] }
     STEP mark { SET restore.attempted = yes }
   }
 

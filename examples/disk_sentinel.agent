@@ -30,8 +30,10 @@ AGENT disk_sentinel {
         sandbox.size_kb
         sandbox.oldest_age_days
         sandbox.listing
-        sandbox.stale_threshold_days
-        sandbox.protected
+        // Ces deux capteurs gardent un NEVER : muets, l'agent ne purge pas
+        // (fail-closed) et le DIT — ESCALATE nomme la panne dans la trace.
+        sandbox.stale_threshold_days ON UNKNOWN ESCALATE
+        sandbox.protected            ON UNKNOWN ESCALATE
         // Composer le texte d'un message est du RENDU, donc du ressort de
         // l'hôte ; décider de l'envoyer est du ressort du programme. Perçu
         // plutôt que constant, le message est aussi rafraîchi à chaque tick
@@ -42,6 +44,10 @@ AGENT disk_sentinel {
     BELIEF {
         target_directory = unknown CONFIDENCE 0.10 SOURCE prior
         junk_kind        = unknown CONFIDENCE 0.10 SOURCE prior
+        // « Pas encore fait » est un fait déclaré, pas l'absence d'un chemin
+        // (W135) : les règles DECIDE comparent à une valeur posée.
+        inspection.done  = no
+        escalation.sent  = no
     }
 
     MEMORY {
@@ -108,8 +114,9 @@ AGENT disk_sentinel {
         NEVER purge_old_files
             WHEN sandbox.stale_threshold_days <= 0
 
+        // Une purge est destructive et irréversible : un humain l'accorde
+        // toujours, quelle que soit la confiance du postérieur (W120).
         REQUIRE APPROVAL FOR purge_old_files
-            WHEN P(junk_accumulation) < 0.97
     }
 
     // -- Inférence : la décision de purger repose sur un postérieur calculé --
@@ -223,8 +230,8 @@ AGENT disk_sentinel {
 
     // Les deux règles qui encadrent l'autonomie, chacune défendue par un cas
     // qui la retire du programme et fait tomber le scénario (`agentl mutate`) :
-    // une preuve faible n'ouvre pas l'`ALLOW` (P < 0,85), et une preuve forte
-    // mais non écrasante (P entre 0,85 et 0,97) exige l'accord de l'opérateur.
+    // une preuve faible n'ouvre pas l'`ALLOW` (P < 0,85), et même une preuve
+    // forte exige l'accord de l'opérateur.
     SCENARIO preuve_faible_aucune_purge {
         GIVEN {
             sandbox.file_count           = 5

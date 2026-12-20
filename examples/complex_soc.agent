@@ -46,6 +46,22 @@ AGENT SecurityAnalyst {
         EXPLAINS threat.confirmed
     }
 
+    // Le spécialiste délégué est une capacité de CET agent : son contrat et
+    // son autorisation vivent ici, là où le DELEGATE est écrit (W127). Ils
+    // étaient déclarés dans RemediationAgent, qui ne délègue rien — la
+    // délégation partait alors sous l'ALLOW implicite, au risque CRITICAL
+    // supposé.
+    TOOL forensic_specialist {
+        INPUT  { }
+        OUTPUT { threat_level: Symbol, forensic_score: Number }
+        RISK   { operational = LOW }
+    }
+
+    POLICY {
+        DEFAULT DENY
+        ALLOW forensic_specialist
+    }
+
     ON MESSAGE incident_alert {
         THEN run_investigation
     }
@@ -98,22 +114,8 @@ AGENT RemediationAgent {
         COST 5.0
     }
 
-    // Un sous-agent est une capacité comme une autre : depuis la v1.6,
-    // `DELEGATE` traverse le moteur de politiques. Le contrat homonyme
-    // déclare ce qu'il rend et ce qu'il risque ; sans lui, le runtime lui
-    // prête CRITICAL faute de mieux (W127).
-    TOOL forensic_specialist {
-        INPUT  { }
-        OUTPUT { threat_level: Symbol, forensic_score: Number }
-        RISK   { operational = LOW }
-    }
-
     POLICY {
         DEFAULT DENY
-
-        // Sans cette ligne, DEFAULT DENY bloque la délégation —
-        // et c'est bien ce qu'il doit faire.
-        ALLOW forensic_specialist
         ALLOW quarantine_folder IF severity == HIGH
         REQUIRE APPROVAL FOR quarantine_folder
     }
@@ -127,10 +129,57 @@ AGENT RemediationAgent {
             quarantine_folder(folder = folder)
         }
         STEP verify {
+            // Un nettoyage refusé (politique ou opérateur) n'est pas un
+            // nettoyage raté : le VERIFY ne juge que celui qui a eu lieu.
             VERIFY "nettoyage effectif" {
                 CONDITION sandbox.cleaned == yes
+                    OR tools.quarantine_folder.denied == true
+                    OR tools.quarantine_folder.unapproved == true
             }
         }
+    }
+
+    // -- Critères d'acceptation ----------------------------------------------
+    // Une menace grave, accordée par l'opérateur : le dossier est nettoyé.
+    SCENARIO menace_grave_accordee_le_dossier_est_nettoye {
+        GIVEN {
+            sandbox.cleaned          = no
+            operator.approval        = yes
+            quarantine_folder.status = moved
+        }
+        GIVEN MESSAGE isolate_and_clean FROM SecurityAnalyst {
+            folder = "suspicious_logs"  severity = HIGH
+        }
+        EXPECT { sandbox.cleaned == yes } WITHIN 3
+    }
+
+    // Une menace moyenne n'ouvre pas la quarantaine, même accordée.
+    // Retirez la garde de l'ALLOW et ce scénario tombe.
+    SCENARIO menace_moyenne_aucun_nettoyage {
+        GIVEN {
+            sandbox.cleaned          = no
+            operator.approval        = yes
+            quarantine_folder.status = moved
+        }
+        GIVEN MESSAGE isolate_and_clean FROM SecurityAnalyst {
+            folder = "suspicious_logs"  severity = MEDIUM
+        }
+        EXPECT NEVER CALL quarantine_folder
+        EXPECT { sandbox.cleaned != yes } WITHIN 3
+    }
+
+    // Une menace grave sans l'accord de l'opérateur : rien ne bouge.
+    // Retirez le REQUIRE APPROVAL et ce scénario tombe.
+    SCENARIO menace_grave_sans_accord_aucun_nettoyage {
+        GIVEN {
+            sandbox.cleaned          = no
+            operator.approval        = no
+            quarantine_folder.status = moved
+        }
+        GIVEN MESSAGE isolate_and_clean FROM SecurityAnalyst {
+            folder = "suspicious_logs"  severity = HIGH
+        }
+        EXPECT { sandbox.cleaned != yes } WITHIN 3
     }
 
     LOOP UNTIL goal.satisfied MAX 5 {

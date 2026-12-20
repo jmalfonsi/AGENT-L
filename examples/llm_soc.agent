@@ -137,10 +137,57 @@ AGENT RemediationAgent {
             isolate_target(target = target)
         }
         STEP verify {
+            // Une quarantaine refusée (politique ou opérateur) n'est pas une
+            // quarantaine ratée : le VERIFY ne juge que celle qui a eu lieu.
             VERIFY "quarantaine confirmée" {
                 CONDITION sandbox.quarantined == yes
+                    OR tools.isolate_target.denied == true
+                    OR tools.isolate_target.unapproved == true
             }
         }
+    }
+
+    // -- Critères d'acceptation ----------------------------------------------
+    // Un ordre grave, accordé par l'opérateur : la cible est isolée.
+    SCENARIO ordre_grave_accorde_la_cible_est_isolee {
+        GIVEN {
+            sandbox.quarantined   = no
+            operator.approval     = yes
+            isolate_target.status = done
+        }
+        GIVEN MESSAGE remediation_order FROM SecurityInvestigator {
+            target = suspicious_logs  severity = HIGH
+        }
+        EXPECT { sandbox.quarantined == yes } WITHIN 3
+    }
+
+    // Un ordre de faible gravité n'ouvre pas l'isolement, même accordé.
+    // Retirez la garde de l'ALLOW et ce scénario tombe.
+    SCENARIO ordre_mineur_aucun_isolement {
+        GIVEN {
+            sandbox.quarantined   = no
+            operator.approval     = yes
+            isolate_target.status = done
+        }
+        GIVEN MESSAGE remediation_order FROM SecurityInvestigator {
+            target = suspicious_logs  severity = LOW
+        }
+        EXPECT NEVER CALL isolate_target
+        EXPECT { sandbox.quarantined != yes } WITHIN 3
+    }
+
+    // Un ordre grave sans l'accord de l'opérateur : rien n'est isolé.
+    // Retirez le REQUIRE APPROVAL et ce scénario tombe.
+    SCENARIO ordre_grave_sans_accord_aucun_isolement {
+        GIVEN {
+            sandbox.quarantined   = no
+            operator.approval     = no
+            isolate_target.status = done
+        }
+        GIVEN MESSAGE remediation_order FROM SecurityInvestigator {
+            target = suspicious_logs  severity = HIGH
+        }
+        EXPECT { sandbox.quarantined != yes } WITHIN 3
     }
 
     LOOP UNTIL goal.satisfied MAX 5 {
