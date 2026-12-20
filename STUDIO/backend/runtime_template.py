@@ -9,7 +9,11 @@ Tout changement de la source ci-dessous impose d'incrémenter la version.
 #: v1 — première version (clé Gemini en query string, pas de métrage).
 #: v2 — clé en en-tête `x-goog-api-key`, mode JSON, métrage et plafond,
 #:      erreurs Gemini non nominales nommées.
-RUNTIME_TEMPLATE_VERSION = "2"
+#: v3 — l'adaptateur revalide ce qu'il lit (nom de variable de clé, URL de
+#:      base) : `project.agentl.json` peut être écrit hors du Studio ;
+#:      levées `BOUNDARY-OK` justifiées, `boundary` analysant désormais les
+#:      imports locaux de l'hôte.
+RUNTIME_TEMPLATE_VERSION = "3"
 
 RUNTIME_TEMPLATE_MARKER = "# agentl-studio-runtime-template: v"
 
@@ -28,6 +32,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -37,6 +42,34 @@ from agentl import AnthropicLLM, MockLLM
 from agentl.llm import LLM, _coerce, _parse_json, call_with_retry, missing_from
 
 USAGE_FILENAME = "runtime_usage.json"
+
+# Meme regle que le Studio : une cle de fournisseur, jamais un secret quelconque
+# du serveur. Le fichier de configuration peut etre ecrit hors du Studio, donc
+# l'adaptateur ne fait pas confiance a ce qu'il y lit.
+_KEY_ENV_ALLOWLIST = {"GEMINI_API_KEY", "GOOGLE_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"}
+_KEY_ENV_PATTERN = r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_API_KEY"
+
+
+# BOUNDARY-OK: transport de l'oracle, aucune regle metier ; refuse un nom de secret arbitraire
+def _key_env(config: dict[str, Any], default: str) -> str:
+    name = str(config.get("runtimeApiKeyEnv") or default)
+    extra = {item.strip() for item in
+             os.environ.get("AGENTL_STUDIO_EXTRA_KEY_ENVS", "").split(",") if item.strip()}
+    if name in _KEY_ENV_ALLOWLIST or name in extra or re.fullmatch(_KEY_ENV_PATTERN, name):
+        return name
+    raise RuntimeError(f"variable de cle refusee : {name}")
+
+
+# BOUNDARY-OK: transport de l'oracle ; l'URL de base n'est admise que pour un runtime compatible OpenAI
+def _base_url(config: dict[str, Any]) -> str:
+    base = str(config.get("runtimeBaseUrl") or "")
+    if not base:
+        return "https://api.openai.com/v1"
+    if config.get("runtimeProvider") != "openai-compatible":
+        raise RuntimeError("runtimeBaseUrl n'est admise que pour openai-compatible")
+    if not base.startswith(("http://", "https://")):
+        raise RuntimeError("runtimeBaseUrl doit utiliser HTTP ou HTTPS")
+    return base.rstrip("/")
 
 
 def _config() -> dict[str, Any]:
@@ -48,6 +81,7 @@ class RuntimeBudgetExceeded(RuntimeError):
     """Le plafond de coût runtime déclaré dans le projet est atteint."""
 
 
+# BOUNDARY-OK: compteur de depense de l'oracle (plafond declare par l'operateur), pas une regle metier
 class Meter:
     """Compte ce que l'oracle consomme et applique le plafond déclaré.
 
@@ -110,6 +144,7 @@ class Meter:
             pass                      # le metrage ne doit jamais casser un run
 
 
+# BOUNDARY-OK: decodage du format de reponse du fournisseur, pas une valeur metier
 def _text_from_response(payload: dict[str, Any]) -> str:
     if isinstance(payload.get("output_text"), str):
         return payload["output_text"]
@@ -142,6 +177,7 @@ def _http_json(request: urllib.request.Request, provider: str) -> dict[str, Any]
         raise
 
 
+# BOUNDARY-OK: implemente l'interface LLM du runtime ; select_plan est impose par cette interface
 class _JSONOracle(LLM):
     def __init__(self, model: str, config: dict[str, Any], meter: "Meter") -> None:
         self.model = model
@@ -178,9 +214,10 @@ class _JSONOracle(LLM):
         return choice if choice in candidates else None
 
 
+# BOUNDARY-OK: codes de fin du protocole Gemini, traduits en erreurs lisibles
 class GeminiRuntimeLLM(_JSONOracle):
     def _call(self, system: str, prompt: str) -> str:
-        key_name = str(self.config.get("runtimeApiKeyEnv") or "GEMINI_API_KEY")
+        key_name = _key_env(self.config, "GEMINI_API_KEY")
         key = os.environ.get(key_name, "")
         if not key:
             raise RuntimeError(f"variable {key_name} absente pour Gemini")
@@ -234,14 +271,15 @@ class GeminiRuntimeLLM(_JSONOracle):
         return text
 
 
+# BOUNDARY-OK: protocole OpenAI ; un runtime compatible peut tourner sans cle
 class OpenAIRuntimeLLM(_JSONOracle):
     def _call(self, system: str, prompt: str) -> str:
-        key_name = str(self.config.get("runtimeApiKeyEnv") or "OPENAI_API_KEY")
+        key_name = _key_env(self.config, "OPENAI_API_KEY")
         key = os.environ.get(key_name, "")
         compatible = self.config.get("runtimeProvider") == "openai-compatible"
         if not key and not compatible:
             raise RuntimeError(f"variable {key_name} absente pour OpenAI")
-        base = str(self.config.get("runtimeBaseUrl") or "https://api.openai.com/v1").rstrip("/")
+        base = _base_url(self.config)
         body = json.dumps({
             "model": self.model,
             "instructions": system,
@@ -279,6 +317,7 @@ class MeteredAnthropicLLM(AnthropicLLM):
         return text
 
 
+# BOUNDARY-OK: choix du fournisseur declare par la configuration du projet, pas une decision de l'agent
 def build_runtime_llm(fallback: LLM | None = None) -> LLM:
     config = _config()
     provider = str(config.get("runtimeProvider") or "mock")
@@ -291,7 +330,7 @@ def build_runtime_llm(fallback: LLM | None = None) -> LLM:
             raise RuntimeError("runtimeModel est requis pour Gemini")
         return GeminiRuntimeLLM(model, config, meter)
     if provider == "anthropic":
-        key_name = str(config.get("runtimeApiKeyEnv") or "ANTHROPIC_API_KEY")
+        key_name = _key_env(config, "ANTHROPIC_API_KEY")
         if not model:
             raise RuntimeError("runtimeModel est requis pour Anthropic")
         key = os.environ.get(key_name, "")

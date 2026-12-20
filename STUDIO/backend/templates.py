@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 import shutil
 import subprocess
@@ -13,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import (AUTHOR_SKILL, PROJECTS_ROOT, REPO_ROOT, SYSTEM_SKILLS_ROOT,
+                     subprocess_env,
                      safe_child)
 from .runtime_template import (RUNTIME_LLM_SOURCE, RUNTIME_TEMPLATE_MARKER,
                                RUNTIME_TEMPLATE_VERSION)
@@ -222,12 +222,9 @@ def _check_passes(agent_source: str, host_source: str) -> bool:
         root = Path(temp)
         (root / "candidate.agent").write_text(agent_source, encoding="utf-8")
         (root / "candidate.py").write_text(host_source, encoding="utf-8")
-        merged = os.environ.copy()
-        merged["PYTHONPATH"] = str(REPO_ROOT) + (
-            os.pathsep + merged["PYTHONPATH"] if merged.get("PYTHONPATH") else "")
         completed = subprocess.run(
             [sys.executable, "-m", "agentl", "check", str(root / "candidate.agent")],
-            cwd=root, env=merged, text=True, stdout=subprocess.PIPE,
+            cwd=root, env=subprocess_env(), text=True, stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT, timeout=60, check=False,
         )
         return completed.returncode == 0

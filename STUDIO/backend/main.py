@@ -15,7 +15,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
 from .config import (PROJECTS_ROOT, REPO_ROOT, STUDIO_ROOT, agentl_version,
-                     authoring_contract_version, safe_child)
+                     allowed_key_envs, authoring_contract_version, key_env_allowed,
+                     safe_child)
 from .services import (
     ProjectBusy,
     assistant_draft,
@@ -60,30 +61,6 @@ seed_skills(store)
 #: active : c'est elle qui ferme le rebinding DNS contre un service local.
 SESSION_TOKEN = os.environ.get("AGENTL_STUDIO_TOKEN", "")
 ALLOWED_HOSTS = {"127.0.0.1", "localhost", "[::1]", "::1", "testserver"}
-
-#: Noms de variables d'environnement acceptés pour une clé runtime. Un nom
-#: libre transformait le réglage en canal d'exfiltration : le projet pouvait
-#: nommer n'importe quel secret du serveur — `AWS_SECRET_ACCESS_KEY`, par
-#: exemple — et l'adaptateur l'aurait envoyé à l'URL de base déclarée. Une
-#: liste explicite, plus le suffixe `_API_KEY` qui ne désigne rien d'autre
-#: qu'une clé de fournisseur, plus ce que l'opérateur ajoute lui-même.
-API_KEY_ENV_ALLOWLIST = {
-    "GEMINI_API_KEY", "GOOGLE_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY",
-}
-API_KEY_ENV_PATTERN = r"^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_API_KEY$"
-
-
-def allowed_key_envs() -> set[str]:
-    extra = os.environ.get("AGENTL_STUDIO_EXTRA_KEY_ENVS", "")
-    return API_KEY_ENV_ALLOWLIST | {
-        name.strip() for name in extra.split(",") if name.strip()
-    }
-
-
-def key_env_allowed(name: str) -> bool:
-    import re
-
-    return name in allowed_key_envs() or bool(re.fullmatch(API_KEY_ENV_PATTERN, name))
 
 RUNTIME_MODEL_SUGGESTIONS: dict[str, list[str]] = {
     "google-gemini": ["gemini-3.5-flash-lite"],

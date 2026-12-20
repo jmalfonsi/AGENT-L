@@ -14,7 +14,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
-from .config import AUTHOR_SKILL, GRAMMAR_CONTRACT, REPO_ROOT, RUNS_ROOT, safe_child
+from .config import (AUTHOR_SKILL, GRAMMAR_CONTRACT, REPO_ROOT, RUNS_ROOT, safe_child,
+                     subprocess_env)
 from .store import Store
 from .templates import archive
 
@@ -82,9 +83,19 @@ def read_project_file(project: dict[str, Any], relative: str) -> str:
     return path.read_text(encoding="utf-8")
 
 
+#: Fichiers que seul le Studio écrit. `project.agentl.json` porte la clé
+#: runtime et l'URL de base : l'écrire par `PUT /file` (ou le restaurer depuis
+#: l'historique) contournait `validate_project_config`, et un projet pouvait
+#: envoyer n'importe quel secret du serveur à l'URL de son choix. Il se
+#: modifie par les réglages du projet (`PATCH /api/projects/{id}`).
+STUDIO_OWNED_FILES = {"project.agentl.json"}
+
+
 def write_project_file(project: dict[str, Any], relative: str, content: str) -> None:
     root = Path(project["path"]).resolve()
     path = safe_child(root, relative)
+    if path.parent == root and path.name in STUDIO_OWNED_FILES:
+        raise ValueError(f"{path.name} se modifie par les réglages du projet, pas par l'éditeur")
     if path.suffix not in EDITABLE_SUFFIXES:
         raise ValueError("Type de fichier non éditable")
     if len(content.encode("utf-8")) > 1_000_000:
@@ -367,12 +378,36 @@ def autoloop_model_for(config: dict[str, Any]) -> str:
     return ""
 
 
-def _subprocess_env() -> dict[str, str]:
-    env = os.environ.copy()
-    current = env.get("PYTHONPATH", "")
-    env["PYTHONPATH"] = str(REPO_ROOT) + (os.pathsep + current if current else "")
-    env["PYTHONUNBUFFERED"] = "1"
-    return env
+def runtime_key_envs(config: dict[str, Any]) -> set[str]:
+    """Les seules clés qu'un run de ce projet peut lire.
+
+    L'hôte et `runtime_llm.py` sont du code écrit par un LLM : ils voyaient
+    tout `os.environ`, secrets du serveur compris. Ils ne reçoivent plus que
+    la clé de leur oracle et celle du rédacteur de l'autoloop.
+    """
+    provider = str(config.get("runtimeProvider") or "mock")
+    defaults = {"google-gemini": "GEMINI_API_KEY", "anthropic": "ANTHROPIC_API_KEY",
+                "openai": "OPENAI_API_KEY", "openai-compatible": "OPENAI_API_KEY"}
+    keys: set[str] = set()
+    if provider in defaults:
+        keys.add(str(config.get("runtimeApiKeyEnv") or defaults[provider]))
+    model = str(config.get("autoloopModel") or "")
+    if model.startswith("gemini"):
+        keys |= {"GEMINI_API_KEY", "GOOGLE_API_KEY"}
+    elif model.startswith("claude"):
+        keys.add("ANTHROPIC_API_KEY")
+    return keys
+
+
+def _subprocess_env(config: dict[str, Any] | None = None) -> dict[str, str]:
+    return subprocess_env(runtime_key_envs(config or {}))
+
+
+def _authoring_env(engine: str) -> dict[str, str]:
+    """Le CLI auteur garde son authentification, pas les autres secrets."""
+    if engine == "codex":
+        return subprocess_env({"OPENAI_API_KEY", "CODEX_API_KEY"}, ("CODEX_",))
+    return subprocess_env({"ANTHROPIC_API_KEY"}, ("CLAUDE_", "ANTHROPIC_"))
 
 
 # --------------------------------------------------------------------------
@@ -573,10 +608,11 @@ def _spawn(
 
 def _stream_process(
     handle: RunHandle, args: list[str], cwd: str, timeout: int,
+    config: dict[str, Any] | None = None,
 ) -> int:
     """Lance un processus, recopie sa sortie au fil de l'eau, applique le délai."""
     process = subprocess.Popen(
-        args, cwd=cwd, env=_subprocess_env(), text=True,
+        args, cwd=cwd, env=_subprocess_env(config), text=True,
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=1,
     )
     handle.process = process
@@ -632,7 +668,7 @@ def launch_command(store: Store, project: dict[str, Any], command: str) -> dict[
         args = _command_args(command, source, config, artifacts)
         # Sous le tour du projet : le métrage n'appartient qu'à ce run.
         (project_root / "runtime_usage.json").unlink(missing_ok=True)
-        code = _stream_process(handle, args, project["path"], command_timeout(config))
+        code = _stream_process(handle, args, project["path"], command_timeout(config), config=config)
         output = handle.output()
         metadata: dict[str, Any] = {
             "argv": args[2:],
@@ -681,7 +717,7 @@ def run_gates(
         handle.append(f"\n$ agentl {command}\n")
         first = handle.mark()
         code = _stream_process(handle, _command_args(command, source, config, artifacts),
-                               cwd, int(remaining))
+                               cwd, int(remaining), config=config)
         found = [{**row, "gate": command}
                  for row in parse_diagnostics("".join(handle.since(first)[0]))]
         diagnostics += found
@@ -735,7 +771,7 @@ def launch_replay(
         args = [sys.executable, "-m", "agentl", "replay", record,
                 "--source", str(source), "--quiet",
                 "--events", str(artifacts / "events.jsonl")]
-        code = _stream_process(handle, args, project["path"], command_timeout(config))
+        code = _stream_process(handle, args, project["path"], command_timeout(config), config=config)
         output = handle.output()
         return {"status": _status(handle, code), "exit_code": code, "output": output,
                 "metadata": {"replayedRun": original["id"], "argv": args[2:],
@@ -925,7 +961,7 @@ def run_authoring_agent(
         # `Popen` plutôt que `run` : le bouton Arrêter doit pouvoir atteindre
         # le CLI auteur, maintenant que la requête HTTP ne le porte plus.
         process = subprocess.Popen(
-            args, cwd=cwd, env=_subprocess_env(), text=True,
+            args, cwd=cwd, env=_authoring_env(engine), text=True,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         )
         if handle is not None:

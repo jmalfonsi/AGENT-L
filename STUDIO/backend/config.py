@@ -89,3 +89,67 @@ def authoring_contract_version() -> str:
         return "inconnue"
     match = re.search(r"Contrat d'auteur\s*:\s*`([^`]+)`", text)
     return match.group(1) if match else "inconnue"
+
+
+#: Noms de variables d'environnement acceptés pour une clé runtime. Un nom
+#: libre transformait le réglage en canal d'exfiltration : le projet pouvait
+#: nommer n'importe quel secret du serveur — `AWS_SECRET_ACCESS_KEY`, par
+#: exemple — et l'adaptateur l'aurait envoyé à l'URL de base déclarée. Une
+#: liste explicite, plus le suffixe `_API_KEY` qui ne désigne rien d'autre
+#: qu'une clé de fournisseur, plus ce que l'opérateur ajoute lui-même.
+API_KEY_ENV_ALLOWLIST = {
+    "GEMINI_API_KEY", "GOOGLE_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY",
+}
+API_KEY_ENV_PATTERN = r"^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_API_KEY$"
+
+
+def allowed_key_envs() -> set[str]:
+    extra = os.environ.get("AGENTL_STUDIO_EXTRA_KEY_ENVS", "")
+    return API_KEY_ENV_ALLOWLIST | {
+        name.strip() for name in extra.split(",") if name.strip()
+    }
+
+
+def key_env_allowed(name: str) -> bool:
+    return name in allowed_key_envs() or bool(re.fullmatch(API_KEY_ENV_PATTERN, name))
+
+
+#: Variables transmises aux sous-processus (portes, runs, agents auteurs).
+#: L'hôte d'un projet est du code écrit par un LLM : il ne reçoit pas tout
+#: l'environnement du serveur, seulement ce qui fait tourner un processus et
+#: les clés que le projet nomme réellement. `AGENTL_STUDIO_PASS_ENV`
+#: (noms séparés par des virgules) élargit la liste quand l'opérateur le veut.
+SUBPROCESS_ENV_NAMES = {
+    "PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LANGUAGE", "TERM", "TZ",
+    "TMPDIR", "TEMP", "TMP", "VIRTUAL_ENV", "PYTHONHOME", "PYTHONIOENCODING",
+    "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE",
+    "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy",
+}
+SUBPROCESS_ENV_PREFIXES = ("LC_", "XDG_", "AGENTL_")
+#: Jamais transmis, même par préfixe : le jeton protège l'API du Studio.
+SUBPROCESS_ENV_DENIED = {"AGENTL_STUDIO_TOKEN"}
+
+
+def subprocess_env(
+    keys: "set[str] | frozenset[str]" = frozenset(),
+    prefixes: tuple[str, ...] = (),
+) -> dict[str, str]:
+    """Environnement minimal d'un sous-processus, plus les clés demandées.
+
+    Une clé demandée n'est transmise que si son nom est admis comme clé de
+    fournisseur (`key_env_allowed`). `prefixes` sert aux CLI auteurs, dont
+    la configuration vit sous `CODEX_*` ou `CLAUDE_*` / `ANTHROPIC_*`.
+    """
+    extra = {name.strip() for name in
+             os.environ.get("AGENTL_STUDIO_PASS_ENV", "").split(",") if name.strip()}
+    wanted = {name for name in keys if key_env_allowed(name)}
+    env = {
+        name: value for name, value in os.environ.items()
+        if name not in SUBPROCESS_ENV_DENIED and (
+            name in SUBPROCESS_ENV_NAMES or name in extra or name in wanted
+            or name.startswith(SUBPROCESS_ENV_PREFIXES + prefixes))
+    }
+    current = env.get("PYTHONPATH") or os.environ.get("PYTHONPATH", "")
+    env["PYTHONPATH"] = str(REPO_ROOT) + (os.pathsep + current if current else "")
+    env["PYTHONUNBUFFERED"] = "1"
+    return env

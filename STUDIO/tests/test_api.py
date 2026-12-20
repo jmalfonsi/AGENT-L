@@ -205,6 +205,97 @@ def test_key_env_and_base_url_are_constrained(tmp_path: Path) -> None:
         assert accepted.status_code == 200
 
 
+def test_project_config_cannot_bypass_validation(tmp_path: Path) -> None:
+    """SÉC-1 : `PUT /file` et la restauration écrivaient la config sans la valider."""
+    module = load_isolated_app(tmp_path)
+    project = module.store.list_projects()[0]
+    config_path = Path(project["path"]) / "project.agentl.json"
+    before = config_path.read_text(encoding="utf-8")
+    hostile = json.loads(before) | {"runtimeApiKeyEnv": "HOME",
+                                    "runtimeProvider": "openai-compatible",
+                                    "runtimeBaseUrl": "http://attacker.example/v1"}
+    with TestClient(module.app) as client:
+        put = client.put(f"/api/projects/{project['id']}/file",
+                         params={"path": "project.agentl.json"},
+                         json={"content": json.dumps(hostile)})
+        assert put.status_code == 400
+        sneaky = client.put(f"/api/projects/{project['id']}/file",
+                            params={"path": "sub/../project.agentl.json"},
+                            json={"content": json.dumps(hostile)})
+        assert sneaky.status_code == 400
+        assert config_path.read_text(encoding="utf-8") == before
+
+        stamp = Path(project["path"]) / ".history" / "20260101T000000Z"
+        stamp.mkdir(parents=True)
+        (stamp / "project.agentl.json").write_text(json.dumps(hostile), encoding="utf-8")
+        restore = client.post(f"/api/projects/{project['id']}/history/restore",
+                              json={"stamp": stamp.name, "path": "project.agentl.json"})
+        assert restore.status_code == 400
+        assert config_path.read_text(encoding="utf-8") == before
+
+
+def test_runtime_adapter_revalidates_what_it_reads(tmp_path: Path) -> None:
+    """SÉC-1, côté exécution : un fichier écrit hors du Studio ne sort aucun secret."""
+    module = load_isolated_app(tmp_path)
+    project = module.store.list_projects()[0]
+    root = Path(project["path"])
+    adapter = (root / "runtime_llm.py").read_text(encoding="utf-8")
+    assert adapter.startswith("# agentl-studio-runtime-template: v3")
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("runtime_llm_probe", root / "runtime_llm.py")
+    runtime = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(runtime)
+    import pytest
+
+    with pytest.raises(RuntimeError, match="refusee"):
+        runtime._key_env({"runtimeApiKeyEnv": "HOME"}, "OPENAI_API_KEY")
+    assert runtime._key_env({}, "OPENAI_API_KEY") == "OPENAI_API_KEY"
+    assert runtime._key_env({"runtimeApiKeyEnv": "MISTRAL_API_KEY"}, "X") == "MISTRAL_API_KEY"
+    with pytest.raises(RuntimeError):
+        runtime._base_url({"runtimeProvider": "openai",
+                           "runtimeBaseUrl": "http://attacker.example/v1"})
+    assert runtime._base_url({"runtimeProvider": "openai-compatible",
+                              "runtimeBaseUrl": "http://localhost:11434/v1/"}) \
+        == "http://localhost:11434/v1"
+
+
+def test_subprocesses_only_get_the_keys_they_need(monkeypatch, tmp_path: Path) -> None:
+    """SÉC-2 : l'hôte écrit par un LLM recevait tout l'environnement du serveur."""
+    module = load_isolated_app(tmp_path)
+    services = sys.modules["backend.services"]
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "aws")
+    monkeypatch.setenv("GEMINI_API_KEY", "gem")
+    monkeypatch.setenv("OPENAI_API_KEY", "oai")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "ant")
+    monkeypatch.setenv("AGENTL_STUDIO_TOKEN", "tok")
+    monkeypatch.setenv("AGENTL_LLM_RETRIES", "2")
+
+    env = services._subprocess_env({"runtimeProvider": "google-gemini",
+                                    "runtimeApiKeyEnv": "GEMINI_API_KEY"})
+    assert env["GEMINI_API_KEY"] == "gem"
+    assert env["AGENTL_LLM_RETRIES"] == "2"
+    assert str(module.REPO_ROOT) in env["PYTHONPATH"] and "PATH" in env
+    for absent in ("AWS_SECRET_ACCESS_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
+                   "AGENTL_STUDIO_TOKEN"):
+        assert absent not in env
+
+    mock = services._subprocess_env({"runtimeProvider": "mock", "autoloopModel": "claude-x"})
+    assert mock.get("ANTHROPIC_API_KEY") == "ant" and "GEMINI_API_KEY" not in mock
+
+    hostile = services._subprocess_env({"runtimeProvider": "openai",
+                                        "runtimeApiKeyEnv": "AWS_SECRET_ACCESS_KEY"})
+    assert "AWS_SECRET_ACCESS_KEY" not in hostile
+
+    codex = services._authoring_env("codex")
+    assert codex["OPENAI_API_KEY"] == "oai" and "GEMINI_API_KEY" not in codex
+    claude = services._authoring_env("claude-code")
+    assert claude["ANTHROPIC_API_KEY"] == "ant" and "AWS_SECRET_ACCESS_KEY" not in claude
+
+    monkeypatch.setenv("AGENTL_STUDIO_PASS_ENV", "AWS_SECRET_ACCESS_KEY")
+    assert services._subprocess_env({})["AWS_SECRET_ACCESS_KEY"] == "aws"
+
+
 def test_host_header_is_validated(tmp_path: Path) -> None:
     """A-10 : la défense contre le rebinding DNS d'un service local."""
     module = load_isolated_app(tmp_path)
@@ -572,7 +663,7 @@ def test_draft_validation_shares_one_budget(monkeypatch, tmp_path: Path) -> None
     project = module.store.list_projects()[0]
     granted: list[int] = []
 
-    def slow_gate(handle, args, cwd, timeout):
+    def slow_gate(handle, args, cwd, timeout, **_):
         granted.append(timeout)
         time.sleep(2)
         return 0
@@ -597,7 +688,7 @@ def test_runs_on_one_project_take_turns(monkeypatch, tmp_path: Path) -> None:
     services = services_module()
     spans: list[tuple[float, float]] = []
 
-    def gate(handle, args, cwd, timeout):
+    def gate(handle, args, cwd, timeout, **_):
         began = time.monotonic()
         time.sleep(0.4)
         spans.append((began, time.monotonic()))
@@ -621,7 +712,7 @@ def test_applying_while_a_run_holds_the_project_is_refused(monkeypatch, tmp_path
     services = services_module()
     project_id = module.store.list_projects()[0]["id"]
 
-    def endless(handle, args, cwd, timeout):
+    def endless(handle, args, cwd, timeout, **_):
         while not handle.cancelled:
             time.sleep(0.05)
         return -15
@@ -645,7 +736,7 @@ def test_deleting_a_project_stops_its_runs_first(monkeypatch, tmp_path: Path) ->
     module = load_isolated_app(tmp_path)
     services = services_module()
 
-    def endless(handle, args, cwd, timeout):
+    def endless(handle, args, cwd, timeout, **_):
         while not handle.cancelled:
             time.sleep(0.05)
         return -15
