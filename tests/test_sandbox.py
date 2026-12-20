@@ -7,6 +7,7 @@ Alpine dans ``~/.cache/unkernel``.
 from __future__ import annotations
 
 import json
+import os
 import time
 
 import pytest
@@ -25,6 +26,10 @@ def _vm_unavailable():
 
 
 _WHY = _vm_unavailable()
+# En CI, le job « Bac à sable » pose Node 24 et le SDK : là, une VM absente est
+# un échec, pas un saut silencieux.
+if _WHY is not None and os.environ.get("AGENTL_SANDBOX_REQUIRED") == "1":
+    raise RuntimeError(f"AGENTL_SANDBOX_REQUIRED=1 mais VM indisponible : {_WHY}")
 needs_vm = pytest.mark.skipif(_WHY is not None, reason=f"VM unkernel indisponible : {_WHY}")
 
 

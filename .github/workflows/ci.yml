@@ -6,6 +6,51 @@ on:
   pull_request:
 
 jobs:
+
+  # agentl.sandbox (1.18) : les tests qui démarrent une vraie VM unkernel
+  # exigent Node ≥ 24.20 et le SDK npm. Ailleurs ils sont sautés ; ici ils
+  # sont obligatoires (AGENTL_SANDBOX_REQUIRED=1), avec les runs réels de
+  # l'exemple et leurs contre-factuels, rejoués à l'identique.
+  sandbox:
+    name: Bac à sable (VM unkernel)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Installation
+        run: |
+          python -m pip install -e ".[test]"
+          node --version
+      # L'image Alpine (vérifiée par SHA-256 par le SDK) ne change qu'avec lui.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/unkernel
+          key: unkernel-image-${{ hashFiles('agentl/sandbox/bridge/package-lock.json') }}
+      - name: SDK unkernel épinglé
+        run: |
+          agentl sandbox install
+          agentl sandbox status
+      - name: Tests contre une vraie VM
+        env:
+          AGENTL_SANDBOX_REQUIRED: "1"
+        run: python -m pytest -q tests/test_sandbox.py
+      - name: unkernel_probe — nominal et contre-factuels, rejoués
+        run: |
+          set -e
+          for inj in "" lose_baseline stuck_restore no_vm; do
+            n=${inj:-nominal}
+            UNKERNEL_PROBE_INJECT=$inj python -m agentl run examples/unkernel_probe.agent \
+              --quiet --record "/tmp/probe_$n.json" | tee "/tmp/probe_$n.out"
+            python -m agentl replay "/tmp/probe_$n.json" --quiet
+          done
+          grep -q "blocked=0" /tmp/probe_nominal.out
+          grep -q "blocked=2" /tmp/probe_lose_baseline.out
+          grep -q "blocked=2" /tmp/probe_stuck_restore.out
   core-python:
     name: Core Python ${{ matrix.python-version }}
     runs-on: ubuntu-latest
