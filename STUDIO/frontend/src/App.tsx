@@ -475,7 +475,7 @@ function HistoryPanel({ project, entries, onRestore, toast }: {
   </div>;
 }
 
-function Workspace({ base, skills, initialRun, onBack, onChanged, toast }: { base: Project; skills: Skill[]; initialRun?: Run | null; onBack: () => void; onChanged: () => void; toast: (message: string, kind?: 'success' | 'error') => void }) {
+function Workspace({ base, skills, initialRun, onBack, onChanged, onDirtyChange, toast }: { base: Project; skills: Skill[]; initialRun?: Run | null; onBack: () => void; onChanged: () => void; onDirtyChange?: (dirty: boolean) => void; toast: (message: string, kind?: 'success' | 'error') => void }) {
   const [project, setProject] = useState(base);
   const [mode, setMode] = useState<WorkspaceMode>(initialRun?.metadata?.events?.length ? 'trace' : 'build');
   const [selectedFile, setSelectedFile] = useState('');
@@ -503,6 +503,34 @@ function Workspace({ base, skills, initialRun, onBack, onChanged, toast }: { bas
   const gates = (project.runs?.find(run => run.command === 'quality-suite')?.metadata?.gates || []) as Gate[];
   const autoloopRun = currentRun?.command === 'autoloop' ? currentRun : project.runs?.find(r => r.command === 'autoloop') || null;
   const graphRun = currentRun?.command === 'viz' ? currentRun : project.runs?.find(r => r.metadata?.artifacts?.graph) || null;
+
+  // UI-1 : une saisie non enregistrée ne se perd jamais en silence. Les refs
+  // servent aux suites asynchrones (proposition appliquée après plusieurs
+  // minutes) qui, sans elles, liraient l’état du rendu où elles sont nées.
+  const dirty = content !== savedContent;
+  const dirtyRef = useRef(false); dirtyRef.current = dirty;
+  const selectedFileRef = useRef(''); selectedFileRef.current = selectedFile;
+  useEffect(() => { onDirtyChange?.(dirty); }, [dirty]);
+  useEffect(() => () => onDirtyChange?.(false), []);
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
+  function confirmDiscard(reason = 'Ouvrir un autre fichier') {
+    return !dirtyRef.current || window.confirm(`${reason} abandonnera les modifications non enregistrées de « ${selectedFileRef.current} ». Continuer ?`);
+  }
+  // Le programme a changé sur disque (proposition, correction, restauration) :
+  // recharger l’éditeur, sauf si l’utilisateur préfère garder sa saisie — qui
+  // reste alors marquée non enregistrée.
+  function reloadAfterExternalChange(path: string) {
+    if (!dirtyRef.current) { loadFile(path); return; }
+    const same = path === selectedFileRef.current;
+    if (window.confirm(same
+      ? `« ${path} » vient d’être remplacé sur disque. Recharger et abandonner vos modifications non enregistrées ?\n\nAnnuler garde votre texte ; l’enregistrer écraserait la nouvelle version (archivée dans l’historique).`
+      : `« ${path} » vient d’être remplacé sur disque. L’ouvrir abandonnera les modifications non enregistrées de « ${selectedFileRef.current} ». Continuer ?`)) loadFile(path);
+  }
 
   async function reload() {
     const fresh = await api.project(project.id); setProject(fresh); onChanged(); return fresh;
@@ -541,6 +569,7 @@ function Workspace({ base, skills, initialRun, onBack, onChanged, toast }: { bas
   async function openDiagnostic(diagnostic: Diagnostic) {
     const entry = project.entrypoint;
     if (!entry || !diagnostic.line) return;
+    if (selectedFile !== entry && !confirmDiscard('Aller à ce diagnostic')) return;
     setMode('build');
     if (selectedFile !== entry) await loadFile(entry);
     setPendingLine(diagnostic.line);
@@ -618,7 +647,7 @@ function Workspace({ base, skills, initialRun, onBack, onChanged, toast }: { bas
       }]);
       if (application?.applied) {
         const path = fresh.entrypoint || fresh.files?.find(file => file.path.endsWith('.agent'))?.path;
-        if (path) loadFile(path);
+        if (path) reloadAfterExternalChange(path);
       } else {
         setDraft(result);
         if (application) setMessages(current => [...current, { role: 'assistant', text: (application.validation || '').slice(-1500) || 'Les portes ont refusé la proposition.', meta: 'SORTIE DES PORTES' }]);
@@ -647,7 +676,7 @@ function Workspace({ base, skills, initialRun, onBack, onChanged, toast }: { bas
         setDraft(null);
         const fresh = await reload();
         const path = fresh.entrypoint || fresh.files?.find(file => file.path.endsWith('.agent'))?.path;
-        if (path) loadFile(path);
+        if (path) reloadAfterExternalChange(path);
       } else {
         toast('Refusée par les portes — rien n’a été écrit', 'error');
         setDraft({ ...draft, application: { applied: false, gates: result.gates as Gate[], validation: result.validation } });
@@ -669,12 +698,13 @@ function Workspace({ base, skills, initialRun, onBack, onChanged, toast }: { bas
       setLiveLines((result.validation || '').split('\n'));
       if (result.applied) {
         toast('Correction adoptée : les quatre portes passent. La version précédente est dans l’historique');
-        await reload(); loadFile(entry);
+        await reload(); reloadAfterExternalChange(entry);
       } else toast('Correction refusée par les portes : le programme n’a pas été modifié', 'error');
     } catch (error) { toast((error as Error).message, 'error'); }
   }
 
   async function restore(stamp: string, path: string) {
+    if (path === selectedFile && dirty && !window.confirm(`Restaurer « ${path} » abandonnera vos modifications non enregistrées. Continuer ?`)) return;
     try {
       await api.restoreHistory(project.id, stamp, path);
       toast(`${path} restauré`);
@@ -695,7 +725,7 @@ function Workspace({ base, skills, initialRun, onBack, onChanged, toast }: { bas
   return <div className="workspace-shell">
     <header className="workspace-header"><div className="workspace-breadcrumb"><button className="icon-button" onClick={onBack}><ArrowLeft size={17} /></button><Logo /><ChevronRight size={14} /><span>{project.name}</span><Pill tone="teal"><StatusDot status="passed" /> {project.status}</Pill></div><div className="workspace-actions"><span className="workspace-model"><Code2 size={14} />Auteur : {authorName}</span><span className="workspace-model runtime"><Cpu size={14} />Runtime : {runtimeName} · {project.config.runtimeModel || 'à définir'}</span>{runningRunId ? <Button variant="danger" icon={Ban} onClick={cancel}>Arrêter</Button> : <><Button variant="secondary" icon={busyCommand === 'quality-suite' ? LoaderCircle : PackageCheck} disabled={!!busyCommand} onClick={() => execute('quality-suite')}>Vérifier</Button><Button icon={busyCommand === 'run' ? LoaderCircle : Play} disabled={!!busyCommand} onClick={() => execute('run')}>Exécuter</Button></>}</div></header>
     <div className="workspace-tabs">{tabs.map(([key, label, Icon]) => <button key={key} className={mode === key ? 'active' : ''} onClick={() => setMode(key)}><Icon size={14} />{label}</button>)}<span className="workspace-tabs-fill" /><span className="dirty-state">{content !== savedContent ? '● modifications non enregistrées' : '✓ synchronisé'}</span></div>
-    {mode === 'build' && <div className="build-grid"><aside className="project-panel"><div className="panel-heading"><span>PROJET</span><button className="icon-button" onClick={() => reload()}><RefreshCw size={13} /></button></div><div className="project-root"><Folder size={14} />{project.slug}</div><div className="file-tree">{project.files?.map(file => <button key={file.path} className={selectedFile === file.path ? 'active' : ''} onClick={() => loadFile(file.path)}>{file.path.endsWith('.agent') ? <Bot size={14} /> : file.path.endsWith('.py') ? <FileCode2 size={14} /> : file.path.endsWith('.json') ? <FileJson size={14} /> : <FileText size={14} />}<span>{file.path}</span></button>)}</div><div className="panel-heading spaced"><span>SKILLS</span><Pill tone="neutral">{selectedSkills.length}</Pill></div><div className="active-skills">{selectedSkills.map(skill => <div key={skill.id}><span className="skill-symbol small"><Sparkles size={12} /></span><span><strong>{skill.name}</strong><small>{skill.domain}</small></span><CheckCircle2 size={13} /></div>)}</div><div className="panel-heading spaced"><span>PORTES</span></div><div className="gate-mini-list">{['check', 'test', 'verify', 'boundary'].map(name => { const gate = gates.find(item => item.name === name); return <div key={name}><StatusDot status={gate?.status || 'idle'} /><span>{name}</span><small>{gate ? (gate.status === 'passed' ? (gate.warnings ? `passe · ${gate.warnings} avert.` : 'passe') : gate.status) : 'non lancé'}</small></div>; })}</div></aside>
+    {mode === 'build' && <div className="build-grid"><aside className="project-panel"><div className="panel-heading"><span>PROJET</span><button className="icon-button" onClick={() => reload()}><RefreshCw size={13} /></button></div><div className="project-root"><Folder size={14} />{project.slug}</div><div className="file-tree">{project.files?.map(file => <button key={file.path} className={selectedFile === file.path ? 'active' : ''} onClick={() => { if (file.path !== selectedFile && confirmDiscard()) loadFile(file.path); }}>{file.path.endsWith('.agent') ? <Bot size={14} /> : file.path.endsWith('.py') ? <FileCode2 size={14} /> : file.path.endsWith('.json') ? <FileJson size={14} /> : <FileText size={14} />}<span>{file.path}</span></button>)}</div><div className="panel-heading spaced"><span>SKILLS</span><Pill tone="neutral">{selectedSkills.length}</Pill></div><div className="active-skills">{selectedSkills.map(skill => <div key={skill.id}><span className="skill-symbol small"><Sparkles size={12} /></span><span><strong>{skill.name}</strong><small>{skill.domain}</small></span><CheckCircle2 size={13} /></div>)}</div><div className="panel-heading spaced"><span>PORTES</span></div><div className="gate-mini-list">{['check', 'test', 'verify', 'boundary'].map(name => { const gate = gates.find(item => item.name === name); return <div key={name}><StatusDot status={gate?.status || 'idle'} /><span>{name}</span><small>{gate ? (gate.status === 'passed' ? (gate.warnings ? `passe · ${gate.warnings} avert.` : 'passe') : gate.status) : 'non lancé'}</small></div>; })}</div></aside>
       <section className="assistant-panel"><div className="assistant-head"><div><span className="codex-dot" /><strong>{authorName}</strong><small>agent auteur de code</small></div><Pill tone="violet"><Sparkles size={11} /> {selectedSkills.length} skills</Pill></div><div className="chat-scroll">{messages.map((message, index) => <div key={index} className={`chat-message ${message.role}`}><div className="chat-meta">{message.role === 'assistant' ? <><Sparkles size={12} />{message.meta || authorLabel}</> : 'VOUS'}</div><p>{message.text}</p></div>)}{assistantBusy && <div className="chat-message assistant authoring-live"><div className="chat-meta"><LoaderCircle size={12} className="spin" />{authorLabel} TRAVAILLE{runningRunId && <button className="text-button stop-author" onClick={cancel}><Ban size={12} /> Arrêter</button>}</div>{liveLines.length ? <pre>{liveLines.slice(-6).join('\n')}</pre> : <div className="typing"><i /><i /><i /></div>}</div>}{draft && <DraftReview draft={draft} busy={applyingDraft} onApply={applyCurrentDraft} onDiscard={() => setDraft(null)} />}</div><div className="prompt-box"><textarea value={prompt} onChange={e => setPrompt(e.target.value)} onKeyDown={e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') sendPrompt(); }} placeholder={`Décrivez à ${authorName} l’agent ou la modification…`} /><div><label className="apply-toggle" title="Sans cette case, la proposition est affichée en diff et n’écrase rien tant que vous ne l’appliquez pas."><input type="checkbox" checked={applyDraft} onChange={e => setApplyDraft(e.target.checked)} />Appliquer directement si les 4 portes passent</label><button disabled={assistantBusy || !!runningRunId || !prompt.trim()} onClick={sendPrompt}><ArrowRight size={16} /></button></div></div></section>
       <section className="code-panel"><div className="editor-head"><div><FileCode2 size={14} /><strong>{selectedFile || 'Aucun fichier'}</strong>{content !== savedContent && <i />}</div><div><span>AGENT-L 1.8</span><Button variant="ghost" icon={Save} disabled={!selectedFile || content === savedContent} onClick={saveFile}>Enregistrer</Button></div></div><div className="code-editor">{loadingFile ? <LoaderCircle className="spin" /> : <><div className="line-numbers">{content.split('\n').map((_, i) => <span key={i}>{i + 1}</span>)}</div><textarea ref={editorRef} aria-label="Éditeur de code" spellCheck={false} value={content} onChange={e => setContent(e.target.value)} /></>}</div><div className="editor-status"><span>UTF-8</span><span>LF</span><span>{content.split('\n').length} lignes</span><span className="fill" /><span><ShieldCheck size={12} /> édition historisée</span></div></section></div>}
     {mode === 'tests' && <TestsPanel project={project} run={currentRun?.command === 'quality-suite' ? currentRun : project.runs?.find(r => r.command === 'quality-suite') || null} busy={!!busyCommand} lines={liveLines} running={!!runningRunId} onCancel={cancel} onRun={() => execute('quality-suite')} onCommand={execute} onOpenDiagnostic={openDiagnostic} />}
@@ -781,6 +811,7 @@ export default function App() {
   const [toast, setToast] = useState<ToastState>(null);
 
   const [ready, setReady] = useState(false);
+  const workspaceDirty = useRef(false);
 
   async function load() {
     try {
@@ -800,7 +831,10 @@ export default function App() {
     load();
   }, []);
   function showToast(message: string, kind: 'success' | 'error' = 'success') { setToast({ message, kind }); window.setTimeout(() => setToast(null), 3800); }
-  function navigate(next: View) { setView(next); setSelectedProject(null); setInitialRun(null); setSearch(''); }
+  function navigate(next: View) {
+    if (view === 'workspace' && workspaceDirty.current && !window.confirm('Quitter le projet abandonnera les modifications non enregistrées. Continuer ?')) return;
+    workspaceDirty.current = false;
+    setView(next); setSelectedProject(null); setInitialRun(null); setSearch(''); }
   function openProject(project: Project, run: Run | null = null) { setSelectedProject(project); setInitialRun(run); setView('workspace'); }
   // La génération est un run : la création revient aussitôt, et l’espace de
   // travail suit l’agent auteur, avec un bouton qui l’arrête.
@@ -825,6 +859,6 @@ export default function App() {
     {view === 'skills' && <SkillsView skills={skills} filter={search} onCreate={() => setSkillEditor('new')} onEdit={setSkillEditor} onDelete={deleteSkill} />}
     {view === 'runs' && <RunsView runs={runs} projects={projects} filter={search} onOpen={(p, r) => openProject(p, r)} />}
     {view === 'settings' && <SettingsView health={health} />}
-    {view === 'workspace' && selectedProject && <Workspace base={selectedProject} skills={skills} initialRun={initialRun} onBack={() => navigate('projects')} onChanged={load} toast={showToast} />}
+    {view === 'workspace' && selectedProject && <Workspace base={selectedProject} skills={skills} initialRun={initialRun} onBack={() => navigate('projects')} onChanged={load} onDirtyChange={value => { workspaceDirty.current = value; }} toast={showToast} />}
   </main>{wizard && ready && <ProjectWizard skills={skills} onClose={() => setWizard(false)} onCreate={createProject} />}{skillEditor && <SkillEditor skill={skillEditor === 'new' ? undefined : skillEditor} onClose={() => setSkillEditor(null)} onSave={saveSkill} onReset={resetSkill} />}{toast && <div className={`toast toast-${toast.kind}`}>{toast.kind === 'success' ? <CheckCircle2 size={16} /> : <X size={16} />}{toast.message}</div>}</div>;
 }
