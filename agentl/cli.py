@@ -471,6 +471,40 @@ def run_mcp(args) -> int:
     return 1 if failed else 0
 
 
+def run_sandbox(args) -> int:
+    from .sandbox import unkernel as sbx
+
+    try:
+        if args.action == "install":
+            where = sbx.install()
+            print(f"✓ SDK unkernel {sbx.status()['sdk_version']} installé dans {where}")
+            return 0
+        if args.action == "status":
+            info = sbx.status()
+            print(f"Node        : {'✓' if info['node_ok'] else '✗'} {info['node']}")
+            print(f"SDK épinglé : unkernel {info['pinned_version']}")
+            print(f"Pont        : {info['runtime_dir']}")
+            if info["installed"]:
+                print(f"SDK         : ✓ {info.get('sdk_version')}")
+            else:
+                print("SDK         : ✗ absent — lancer `agentl sandbox install`")
+            return 0 if info["installed"] and info["node_ok"] else 1
+        if not args.command:
+            print("✗ exec : programme manquant (agentl sandbox exec -- uname -a)",
+                  file=sys.stderr)
+            return 2
+        with sbx.UnkernelVM() as vm:
+            vm.boot(distro=args.distro)
+            r = vm.exec(args.command[0], args.command[1:],
+                        timeout_ms=args.timeout * 1000)
+        sys.stdout.write(r.stdout)
+        sys.stderr.write(r.stderr)
+        return r.exit_code if r.exit_code is not None else 128 + (r.signal or 0)
+    except sbx.BridgeError as exc:
+        print(f"✗ {exc}", file=sys.stderr)
+        return 2
+
+
 def run_seal(args) -> int:
     """`agentl seal` — vérifier une pièce, ou fabriquer de quoi en sceller.
 
@@ -973,6 +1007,19 @@ def main(argv=None) -> int:
                      help="écrase un fichier existant (les RISK déjà tranchés "
                           "y sont perdus)")
 
+    # `sandbox` gère la VM jetable d'`agentl.sandbox` : elle ne prend pas de
+    # `.agent`, elle prépare le monde où un hôte peut agir sans risque.
+    sbx = sub.add_parser("sandbox", help="VM Linux jetable (unkernel) pour "
+                                         "les hôtes")
+    sbx.add_argument("action", choices=("install", "status", "exec"),
+                     help="install : pose le SDK épinglé · status : état · "
+                          "exec : lance une commande dans une VM neuve")
+    sbx.add_argument("command", nargs="*",
+                     help="exec : programme et arguments (après `--`)")
+    sbx.add_argument("--distro", default="alpine", choices=("alpine", "debian"))
+    sbx.add_argument("--timeout", type=int, default=30,
+                     help="exec : délai de la commande en secondes (≤ 120)")
+
     # `studio` ne suit pas le moule des autres sous-commandes : son fichier est
     # facultatif (on peut ouvrir le studio vide puis choisir un agent dedans).
     studio = sub.add_parser("studio", help="interface web d'édition en direct")
@@ -1024,9 +1071,10 @@ def main(argv=None) -> int:
             print("\n! interrompu", file=sys.stderr)
             return 130
 
-    if args.cmd in ("replay", "seal", "mcp", "durable"):
+    if args.cmd in ("replay", "seal", "mcp", "durable", "sandbox"):
         runner = {"replay": run_replay, "seal": run_seal, "mcp": run_mcp,
-                  "durable": run_durable_admin}[args.cmd]
+                  "durable": run_durable_admin,
+                  "sandbox": run_sandbox}[args.cmd]
         try:
             return runner(args)
         except AgentLError as exc:

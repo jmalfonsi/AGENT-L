@@ -30,6 +30,7 @@ documenter ici rend le contrôle rouge.
 | `durable status\|export DIR` | état ou export d'une exécution durable | `-o/--out FICHIER` (export), `--sign-key CLÉ` (journal à clé) |
 | `seal [J]` | vérifie ou produit les clés de scellement | `--key`, `--keygen DIR`, `--name` |
 | `mcp list\|import SRC` | inspecte ou importe les outils d'un serveur MCP | `--server`, `-o/--out`, `--force`, `--strip-descriptions`, `--unsafe-import-descriptions` |
+| `sandbox install\|status\|exec` | VM Linux jetable (unkernel) pour un hôte : pose le SDK, état, commande dans une VM neuve | `--distro`, `--timeout` ; `exec -- CMD ARGS` |
 | `studio [F]` | interface web locale | `--port`, `--host`, `--open`, `--no-save`, `--root` |
 
 ## `mutate` — chaque règle défendue par un scénario (v1.12)

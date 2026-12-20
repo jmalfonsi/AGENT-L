@@ -179,6 +179,12 @@
       "survivors": [],
       "unjudged": []
     },
+    "unkernel_probe.agent": {
+      "judged": true,
+      "mutants": 2,
+      "survivors": [],
+      "unjudged": []
+    },
     "valmont_alarmes.agent": {
       "judged": true,
       "mutants": 13,

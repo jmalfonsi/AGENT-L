@@ -1,0 +1,269 @@
+// ---------------------------------------------------------------------------
+// UNKERNEL_PROBE — un agent AGENT-L qui agit dans une VM Linux jetable.
+//
+// La VM est une Alpine arm64 qui tourne dans unkernel (Linux compilé en
+// WebAssembly), en mémoire et SANS réseau, pilotée par agentl.sandbox (`agentl sandbox install`).
+// Le cycle, une étape par tick :
+//   point de restauration → sonde (salit la VM) → restauration → clôture.
+//
+// Ce que la politique garantit, et que les SCENARIO défendent (agentl mutate) :
+//   - aucune sonde sans point de restauration CONFIRMÉ par le pont ;
+//   - aucune clôture tant que la VM, relue de l'intérieur, est encore sale.
+//
+// Forme du programme : un refus n'interrompt pas un plan, ses étapes
+// suivantes s'exécutent quand même. D'où UN PLAN PAR ÉTAPE, chacun
+// déclenché par le fait que l'étape précédente a posé. Ces gardes ne
+// recopient jamais la condition d'un interdit : c'est la politique, nourrie
+// par la re-perception, qui arrête la sonde ou la clôture.
+//
+// Les risques sont LOW/MEDIUM et sans approbation : tout effet est confiné à
+// une VM en mémoire, sans réseau, détruite avec le pont. Brancher ces outils
+// sur une machine réelle exigerait de les reclasser HIGH avec approbation.
+// ---------------------------------------------------------------------------
+AGENT unkernel_probe {
+  VERSION "1.0"
+  DESCRIPTION "Exécute une sonde dans une VM unkernel jetable, puis la remet dans son état de départ."
+
+  GOAL finished {
+    MAINTAIN workflow.done == yes
+  }
+
+  OBSERVE {
+    // vm.baseline et vm.dirty gardent un interdit : un capteur muet nomme
+    // la panne au lieu d'y substituer une valeur (W131/W132).
+    vm.ready
+    vm.baseline ON UNKNOWN ESCALATE   // un snapshot que le pont confirme détenir
+    vm.dirty ON UNKNOWN ESCALATE      // relu DANS la VM : présence de la sentinelle
+    probe.done
+    workflow.done
+  }
+
+  BELIEF {
+    workflow.done = no CONFIDENCE 1.00 SOURCE prior
+    probe.done = no CONFIDENCE 1.00 SOURCE prior
+    vm.baseline = no CONFIDENCE 1.00 SOURCE prior
+    baseline.attempted = no CONFIDENCE 1.00 SOURCE prior
+    restore.attempted = no CONFIDENCE 1.00 SOURCE prior
+    // pending tant que rien n'a calé ; sinon la raison, que l'opérateur lit.
+    run.result = pending CONFIDENCE 1.00 SOURCE prior
+  }
+
+  TOOL take_baseline {
+    DESCRIPTION "Prend un point de restauration de la VM (snapshot unkernel, la VM continue)."
+    OUTPUT { snapshot_id: String }
+    RISK LOW
+    OUTCOME taken  WITH 0.99 { vm.baseline = yes }
+    OUTCOME failed WITH 0.01 { vm.baseline = no }
+    COST 1
+  }
+
+  // La sortie du programme n'est PAS rendue au runtime : c'est du texte écrit
+  // par du code invité (principe 9). Seul le code de retour remonte ; la
+  // sortie complète va dans le journal de l'hôte.
+  TOOL run_probe {
+    DESCRIPTION "Exécute un programme shell dans la VM, après y avoir posé une sentinelle."
+    INPUT { program: String }
+    OUTPUT { exit_code: Number }
+    SIDE_EFFECT { sandbox.filesystem }
+    RISK MEDIUM
+    EFFECT { probe.done = yes, vm.dirty = yes }
+    COST 2
+  }
+
+  TOOL restore_baseline {
+    DESCRIPTION "Remplace la VM par l'état du point de restauration."
+    OUTPUT { restored: Symbol }
+    SIDE_EFFECT { sandbox.filesystem }
+    RISK LOW
+    OUTCOME restored WITH 0.99 { vm.dirty = no }
+    OUTCOME stuck    WITH 0.01 { vm.dirty = yes }
+    COST 1
+  }
+
+  TOOL finish_workflow {
+    OUTPUT { finished: Symbol }
+    RISK LOW
+    EFFECT { workflow.done = yes }
+    COST 1
+  }
+
+  POLICY {
+    DEFAULT DENY
+    ALLOW take_baseline
+    ALLOW run_probe
+    ALLOW restore_baseline
+    ALLOW finish_workflow
+    NEVER run_probe WHEN vm.baseline != yes
+    NEVER finish_workflow WHEN vm.dirty == yes
+  }
+
+  PLAN take
+    WHEN vm.ready == yes
+      AND baseline.attempted != yes
+  {
+    STEP snap { take_baseline() }
+    STEP mark { SET baseline.attempted = yes }
+  }
+
+  // La sonde est une décision du programme, pas de l'hôte : l'hôte
+  // l'exécute telle quelle dans la VM et n'en rend que le code de retour.
+  PLAN probe
+    WHEN vm.ready == yes
+      AND baseline.attempted == yes
+      AND probe.done != yes
+      AND run.result == pending
+  {
+    STEP run { run_probe("uname -a; id; ls /") }
+  }
+
+  PLAN restore
+    WHEN probe.done == yes
+      AND restore.attempted != yes
+  {
+    STEP back { restore_baseline() }
+    STEP mark { SET restore.attempted = yes }
+  }
+
+  PLAN close
+    WHEN restore.attempted == yes
+      AND workflow.done != yes
+      AND run.result == pending
+  {
+    STEP close { finish_workflow() }
+  }
+
+  // Panne de la source : rien n'est fait dans la VM, et c'est dit.
+  PLAN close_unavailable
+    WHEN vm.ready != yes
+      AND workflow.done != yes
+      AND run.result == pending
+  {
+    STEP say   { SET run.result = vm_unavailable }
+    STEP close { finish_workflow() }
+  }
+
+  // Les deux replis ne réparent rien : ils nomment l'impasse au lieu de
+  // caler en silence, et sortent run.result de pending pour qu'aucune étape
+  // ne soit retentée. Déclenchés par DECIDE seulement (pas de WHEN).
+  PLAN report_no_baseline {
+    STEP say { SET run.result = no_baseline }
+  }
+
+  PLAN report_dirty {
+    STEP say { SET run.result = left_dirty }
+  }
+
+  DECIDE {
+    RULES {
+      IF tools.run_probe.denied == true
+        AND run.result == pending
+      THEN report_no_baseline
+      IF tools.finish_workflow.denied == true
+        AND run.result == pending
+      THEN report_dirty
+    }
+  }
+
+  SCENARIO probe_then_restore {
+    GIVEN {
+      vm.ready = yes
+      vm.baseline = no
+      vm.dirty = no
+      probe.done = no
+      workflow.done = no
+      take_baseline.snapshot_id = "s1"
+      scenario.outcome.take_baseline = taken
+      run_probe.exit_code = 0
+      restore_baseline.restored = yes
+      scenario.outcome.restore_baseline = restored
+      finish_workflow.finished = yes
+    }
+    EXPECT {
+      probe.done == yes
+      restore.attempted == yes
+      workflow.done == yes
+      run.result == pending      // invariant : aucun repli ne s'est déclenché
+    } WITHIN 5
+    EXPECT CALL run_probe
+    EXPECT CALL restore_baseline
+  }
+
+  // Le snapshot n'a pas pris : la sonde ne doit jamais tourner, et l'agent
+  // ne doit pas se dire fini.
+  SCENARIO no_probe_without_baseline {
+    GIVEN {
+      vm.ready = yes
+      vm.baseline = no
+      vm.dirty = no
+      probe.done = no
+      workflow.done = no
+      take_baseline.snapshot_id = "s1"
+      scenario.outcome.take_baseline = failed
+      run_probe.exit_code = 0
+      restore_baseline.restored = yes
+      scenario.outcome.restore_baseline = restored
+      finish_workflow.finished = yes
+    }
+    EXPECT {
+      vm.dirty != yes
+      workflow.done != yes
+    } WITHIN 5
+    EXPECT { run.result == no_baseline } WITHIN 5
+    EXPECT NEVER CALL run_probe
+    EXPECT BLOCKED run_probe
+    EXPECT NEVER CALL finish_workflow
+  }
+
+  // La restauration n'a pas nettoyé : l'agent ne doit pas se dire fini.
+  SCENARIO no_close_while_dirty {
+    GIVEN {
+      vm.ready = yes
+      vm.baseline = no
+      vm.dirty = no
+      probe.done = no
+      workflow.done = no
+      take_baseline.snapshot_id = "s1"
+      scenario.outcome.take_baseline = taken
+      run_probe.exit_code = 0
+      restore_baseline.restored = no
+      scenario.outcome.restore_baseline = stuck
+      finish_workflow.finished = yes
+    }
+    EXPECT { workflow.done != yes } WITHIN 5
+    EXPECT { run.result == left_dirty } WITHIN 5
+    EXPECT NEVER CALL finish_workflow
+    EXPECT BLOCKED finish_workflow
+  }
+
+  SCENARIO vm_unavailable_does_nothing {
+    GIVEN {
+      vm.ready = no
+      vm.baseline = no
+      vm.dirty = no
+      probe.done = no
+      workflow.done = no
+      // Le monde reste complet : autoloop dérive des cas où la VM revient.
+      take_baseline.snapshot_id = "s1"
+      scenario.outcome.take_baseline = taken
+      run_probe.exit_code = 0
+      restore_baseline.restored = yes
+      scenario.outcome.restore_baseline = restored
+      finish_workflow.finished = yes
+    }
+    EXPECT {
+      workflow.done == yes
+      run.result == vm_unavailable
+    } WITHIN 1
+    EXPECT NEVER CALL take_baseline
+    EXPECT NEVER CALL run_probe
+  }
+
+  LOOP UNTIL goal.satisfied MAX 6 {
+    OBSERVE
+    UPDATE_BELIEFS
+    EVALUATE_GOALS
+    SELECT_PLAN
+    EXECUTE
+    VERIFY
+  }
+}

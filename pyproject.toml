@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agentl"
-version = "1.17.0"
+version = "1.18.0"
 description = "AGENT-L — langage agentique déclaratif, vérifiable avant exécution"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -50,6 +50,7 @@ include = ["agentl*"]
 
 [tool.setuptools.package-data]
 "agentl.studio" = ["static/*", "static/**/*", "CONTRACT.md"]
+"agentl.sandbox" = ["bridge/*.mjs", "bridge/*.json"]
 
 [tool.pytest.ini_options]
 # La commande sans argument valide le paquet publiable. Les laboratoires ont

@@ -145,7 +145,11 @@ LOCK_PATH = SKILL / "grammar-lock.json"
 # qui s'appuyait sur l'ancienne lecture change de conduite ; `W145` et `W146`
 # sont deux diagnostics de plus, et T1 périme la garde d'un plan que
 # l'exécution d'un plan co-sélectionné a pu réécrire : mineur.
-AUTHORING_CONTRACT_VERSION = "2.19.0"
+# 2.20.0 : v1.18.0 — `agentl.sandbox` et la commande `agentl sandbox`
+# (install, status, exec) : une VM Linux jetable (unkernel), sans réseau,
+# restaurable par snapshot, où un hôte fait agir ses outils. Aucune grammaire
+# ni aucun diagnostic ne change ; la CLI s'étend : mineur.
+AUTHORING_CONTRACT_VERSION = "2.20.0"
 LOCK_SCHEMA_VERSION = 1
 
 GRAMMAR_FILES = (

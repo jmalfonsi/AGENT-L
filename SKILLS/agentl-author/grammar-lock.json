@@ -1,44 +1,44 @@
 {
-  "authoring_contract_version": "2.19.0",
+  "authoring_contract_version": "2.20.0",
   "authoring_surface": {
-    "combined_sha256": "484c2e3344c78e100f0d5eca068abe6a0349849fd3b16ca55294ca60344b872e",
+    "combined_sha256": "121c17b4438d17045c7e51d7f7ca6c9834f02b4c6eb328613569f6bd85d1fdd5",
     "files": {
       "SKILLS/agentl-author/SKILL.md": "3d194a587807370e47c795edfe2f5e68ca88f5f10b645eb7119965607e115868",
       "SKILLS/agentl-author/agents/openai.yaml": "77d03386d40b24dbb2216ee80870d3248fc4f509c3299f69edf1079049f78f25",
       "SKILLS/agentl-author/references/authoring.md": "88eb508809ee0620ba212bb95ba1971e232f49880aeca2976f62fe06f8e1bb48",
       "SKILLS/agentl-author/references/autoloop.md": "5f4261785ef4dcf31de7ffe4333353bd17d4dc8df64282a9d73ce9ac693f22ad",
       "SKILLS/agentl-author/references/business-workflows.md": "4bde33ab10d7f68b5796909ad05731b6d49d4afb18e3eb6a5ddbf4541e056bc8",
-      "SKILLS/agentl-author/references/cli.md": "e266018916245a95bc8fde455cf88dfbeed823be2cd7f1f9009f7f7425b6895d",
+      "SKILLS/agentl-author/references/cli.md": "0d2b6ab15bb9c290acd470eb094d9eeced682cbcce6ca6f43f2cd1d8a95ed644",
       "SKILLS/agentl-author/references/composition.md": "9c4435ff641a3fabed431c40b6f4516426dcac394a98e32c32bd53f4b8879676",
       "SKILLS/agentl-author/references/runtime-semantics.md": "ea5c8f1dba96d7353adf17fd012b6d447d7a8f8b332340a8f6bbd92ae3380c3a",
       "SKILLS/agentl-author/references/scenarios.md": "b348d498f9b0cf99f568464309918dd00122eb78655ee1d969de8f3f64dec13e",
       "SKILLS/agentl-author/references/security-authoring.md": "dd8043dea432160b73645cfe4f79754df2c06be9e6f142a50561250f0016c74b",
       "SKILLS/agentl-author/references/visual-trace.md": "0f220164120f985a62724ebadb080a65532989e0dc9fcb9cb57516999c17226a",
-      "SKILLS/agentl-author/scripts/sync_grammar.py": "1e4be6172a79f31340bb40ec300576802d01d515fb085cb271c37624c8778ce8"
+      "SKILLS/agentl-author/scripts/sync_grammar.py": "cb8c77ce6ff114fba6c5f8917ccf10622e60ac7f7aa32f52744ea6d73fd9ef1d"
     }
   },
   "canonical_examples": {
-    "canonical.agent": "ff367228c9739f7f6fa44293360950720fe0ae31f9814590e9d9e442b0c536d2",
+    "canonical.agent": "c9daa6f5040777a5b5f764e8a87682550c446463cc7794d96b151badc92b3a98",
     "canonical.py": "0732da0962aaffd462dd12d095b00e42d18e4a07fb2ca74cf6ea2458e0f623ce"
   },
   "compatibility": {
-    "agentl_package_version": "1.17.0",
-    "ebnf_version": "1.17",
-    "language_version": "1.17"
+    "agentl_package_version": "1.18.0",
+    "ebnf_version": "1.18",
+    "language_version": "1.18"
   },
   "grammar": {
-    "combined_sha256": "6977d3092a3dc1c21e801b4f9b4c43c2225f1764cef5d6d8f2ad2c94d3b9065a",
+    "combined_sha256": "345d8b201859fe210331f0b64566d0a5095843be2d908da4366bb852c3838f37",
     "files": {
       "agentl/lexer.py": "8e0d3920a32724e735d216c478e2e1b97fcbb0ec080591b5df0cfb307f9f5486",
       "agentl/nodes.py": "1667cd9ece0a2681c26dc342723652de4af391ed4063bff1e52d540b31d7710a",
       "agentl/parser.py": "559f75e34893ba8891292ca5b6347b738c219b32a01e59a30159bd6602bef685",
-      "docs/agentl.ebnf": "c038f152535588aede4307e5825e39156d66e4fe4db6daafb91db8cc5ec2e838"
+      "docs/agentl.ebnf": "019564dc3386c323c1cb4a37be773107b59be1eb5da58de882351a34c494151c"
     }
   },
   "schema_version": 1,
   "skill": "agentl-author",
   "validation_toolchain": {
-    "combined_sha256": "8dbc5af51ace9b9791e47b12edba0b1bbdd4c4d23fba24c504769fa8b1b0065f",
+    "combined_sha256": "f92a9df316e1685a8b687f9d9ec0d2ed156df366ab5c9b4429ccf74c027f810c",
     "files": {
       "agentl/_boundary_project.py": "deda80a0447454411fe5fba4361c2e48b9b33890de0c8934279ae51dd60f650c",
       "agentl/_boundary_security.py": "26186a9381e465b68f702b9465c95d93d9043f04daee00497865d410ab3ee290",
@@ -46,7 +46,7 @@
       "agentl/analyzer.py": "1ba9f8f274983dad3b1cc9eaa2b6f6916f3de0b3ba7509470969076195224daf",
       "agentl/autoloop.py": "c5661403ec9b0ee1d5afc53ead6f2932dffcc18239d76e96350698659d5b5ebd",
       "agentl/boundary.py": "68f6f7cf511177ffa79f5932283af38a1ac65ccd550d4f1e5afe2b33da27d7a4",
-      "agentl/cli.py": "55d0185a5fa53725858322c4e9420c15df867cd2de1a3199dfe9be81f9a4485c",
+      "agentl/cli.py": "7441046457762914ae107a8fc62f22bf5bbeb42a452db76ca5a41daeccdd8da1",
       "agentl/durable.py": "3ceb3d6f0780d2481d29bee031e9ae009fcb8a65406e93a765bfc146f749c416",
       "agentl/kernel/gate.py": "9ff1251d51771faffae067eb7e21dea36047d5bee3f5ca4ae462f28d44b71f54",
       "agentl/kernel/permit.py": "acc3e86b33a674d44e3881af3c45b5c1f81af66f52fd670eeedf666c56648798",
