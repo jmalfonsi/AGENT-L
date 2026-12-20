@@ -23,13 +23,9 @@ rapport d'une livraison qui les inclut ; l'absence d'un job n'est pas un vert.
 ```bash
 # AutomationBench doit être un dépôt voisin, ou être indiqué explicitement.
 export AUTOMATIONBENCH_ROOT="$(cd ../AutomationBench && pwd)"
-"$AUTOMATIONBENCH_ROOT/.venv/bin/python" -m pytest -q AITESTPLATFORM/tests
 "$AUTOMATIONBENCH_ROOT/.venv/bin/python" bench/test_policy_holds.py
 
 # Applications TypeScript
-(cd AGENTIC_SIMULATOR && npm ci && npm run check && npm run build)
-(cd AITESTPLATFORM && bun install --frozen-lockfile && bun run lint && bun run build)
-(cd WEBSITE && npm ci && npm run lint && npm run build)
 (cd agentl-vscode && npm ci && npm run selftest)
 ```
 

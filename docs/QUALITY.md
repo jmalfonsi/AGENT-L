@@ -10,8 +10,9 @@ même commit et que leurs sorties sont conservées avec l'artefact de livraison.
 
 Le périmètre obligatoire du paquet publié est `agentl/`, `tests/`, la SPEC,
 les exemples distribués et les métadonnées de paquet. Les laboratoires
-`bench/`, `AITESTPLATFORM/`, `AGENTIC_SIMULATOR/`, `WEBSITE/` et
-`agentl-vscode/` ont des environnements distincts. Une livraison qui les
+`bench/` et `agentl-vscode/` ont des environnements distincts ;
+`AITESTPLATFORM/`, `AGENTIC_SIMULATOR/`, `SIMULATION_CAVE_VINS/` et `WEBSITE/`
+restent locaux et ne sont pas publiés dans ce dépôt. Une livraison qui les
 inclut doit aussi produire leurs verdicts ; leur absence ne peut pas être
 présentée comme un succès.
 
@@ -41,12 +42,8 @@ Pour une revendication **dépôt complet**, ajouter aux portes précédentes :
 
 ```bash
 # Dans l'environnement AutomationBench compatible
-python -m pytest -q AITESTPLATFORM/tests
 python bench/test_policy_holds.py
 
-(cd AGENTIC_SIMULATOR && npm ci && npm run check && npm run build)
-(cd AITESTPLATFORM && bun install --frozen-lockfile && bun run lint && bun run build)
-(cd WEBSITE && npm ci && npm run lint && npm run build)
 (cd agentl-vscode && npm ci && npm run selftest && npm run lint-repo)
 ```
 

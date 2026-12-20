@@ -169,7 +169,7 @@ jobs:
         run: python tools/check_formal.py
 
   automationbench:
-    name: AutomationBench / AITESTPLATFORM (Python 3.13)
+    name: AutomationBench (Python 3.13)
     runs-on: ubuntu-latest
     steps:
       # Les deux dépôts sont voisins, comme dans l'environnement documenté.
@@ -191,9 +191,6 @@ jobs:
         run: |
           uv sync --directory AutomationBench --python 3.13 --group dev
           uv pip install --python AutomationBench/.venv/bin/python -e "AGENT-L[studio]"
-      - name: Tests AITESTPLATFORM
-        working-directory: AGENT-L
-        run: ../AutomationBench/.venv/bin/python -m pytest -q AITESTPLATFORM/tests
       - name: Politique AutomationBench hors ligne
         working-directory: AGENT-L
         run: ../AutomationBench/.venv/bin/python bench/test_policy_holds.py
@@ -207,26 +204,10 @@ jobs:
         with:
           node-version: "22"
           cache: npm
-          cache-dependency-path: |
-            WEBSITE/package-lock.json
-            agentl-vscode/package-lock.json
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.3.14
-      # AGENTIC_SIMULATOR n'est pas publié dans ce dépôt : une CI ne doit
-      # prétendre contrôler que ce que la révision publiée contient.
-      - name: AITESTPLATFORM
-        working-directory: AITESTPLATFORM
-        run: |
-          bun install --frozen-lockfile
-          bun run lint
-          bun run build
-      - name: Site
-        working-directory: WEBSITE
-        run: |
-          npm ci
-          npm run lint
-          npm run build
+          cache-dependency-path: agentl-vscode/package-lock.json
+      # AGENTIC_SIMULATOR, AITESTPLATFORM et WEBSITE ne sont pas publiés dans
+      # ce dépôt : une CI ne doit prétendre contrôler que ce que la révision
+      # publiée contient.
       - name: Extension VS Code
         working-directory: agentl-vscode
         run: |

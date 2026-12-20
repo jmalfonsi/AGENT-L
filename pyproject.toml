@@ -54,6 +54,6 @@ include = ["agentl*"]
 
 [tool.pytest.ini_options]
 # La commande sans argument valide le paquet publiable. Les laboratoires ont
-# leurs propres dépendances et restent exécutables explicitement, par exemple
-# avec `pytest AITESTPLATFORM/tests` dans le venv AutomationBench.
+# leurs propres dépendances et restent exécutables explicitement (voir
+# CONTRIBUTING.md).
 testpaths = ["tests"]

@@ -1656,8 +1656,8 @@ tests de neutralisation des gardes décrits plus haut.
 > (`bench/compile_agent.py` + `bench/loop.py`) a été **retirée** : son rendement
 > était très inférieur à l'écriture à la main — 0,227 de crédit partiel contre
 > 1,00 sur `support.zendesk_sf_case_sync`. La voie retenue est un agent de
-> codage appliquant le skill `agentl-author`, dans
-> `AITESTPLATFORM/agent_factory.py`.
+> codage appliquant le skill `agentl-author` (laboratoire local, hors du
+> dépôt public).
 
 ## Contenu
 
@@ -1688,12 +1688,11 @@ examples/               SOC, risque, société, maintenance, medic réel,
 agentl-vscode/          extension VS Code : coloration, diagnostics
 ```
 
-Laboratoires — dépendances et cycles de vie propres, hors du paquet :
+Laboratoires — dépendances et cycles de vie propres, hors du paquet. Les
+bancs AutomationBench, le simulateur et le site vitrine restent locaux et ne
+sont pas publiés dans ce dépôt :
 
 ```
-AITESTPLATFORM/         comparaison de runtimes agentiques sur AutomationBench
-AGENTIC_SIMULATOR/      banc d'exécution sur horloge murale
-WEBSITE/                site de présentation
 .venv-langgraph/        environnement ISOLÉ de la comparaison LangGraph :
                         le paquet agentl reste à zéro dépendance
 ```
