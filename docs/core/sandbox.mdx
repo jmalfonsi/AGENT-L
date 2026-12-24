@@ -47,7 +47,7 @@ host.tools["restore_baseline"] = lambda snapshot_id: vm.restore(snapshot_id)
 | `ping()` | `running`, `snapshots` |
 | `close()` / `with UnkernelVM() as vm` | arrête la VM et le pont |
 
-Un code de retour non nul est un **résultat**, pas une erreur. `BridgeError` porte un `code` : `ENOVM` (pas de VM), `EINVAL` (requête hors limites), `EBUSY` (VM déjà démarrée), `ENOENT` (snapshot, Node ou SDK absent), `ENOSPC` (trop de snapshots), `EREMOTE` (programme introuvable dans la VM), `ETIMEDOUT` (pont figé, alors tué).
+Un code de retour non nul est un **résultat**, pas une erreur. `BridgeError` porte un `code` : `ENOVM` (pas de VM, ou VM qui s'est arrêtée : `boot` ou `restore`), `EINVAL` (requête hors limites), `EBUSY` (VM déjà démarrée), `ENOENT` (snapshot ou Node absent, SDK absent ou d'une autre version que l'épinglée), `ENOSPC` (trop de snapshots), `EREMOTE` (programme introuvable dans la VM), `ETIMEDOUT` (programme tué à son délai, ou pont figé, alors tué), `ENOBUFS` (programme tué, sortie trop grande).
 
 Le module ne décide rien. Un démarrage raté se rend en fait (`vm.ready = no`) et le programme le traite.
 
@@ -57,7 +57,7 @@ Quoi que demande l'hôte :
 
 - la VM n'a **jamais** de réseau : aucune option réseau n'est acceptée ;
 - une seule VM, requêtes traitées une par une, dans l'ordre ;
-- `exec` est tué au bout de 30 s par défaut, 120 s au plus ; sa sortie est limitée à 1 Mio par flux ;
+- `exec` est tué au bout de 30 s par défaut, 120 s au plus ; sa sortie est limitée à 1 Mio par flux. Ce qu'il a lancé est tué avec lui, sauf un processus qui a ouvert sa propre session (`setsid`) ;
 - au plus 8 snapshots : au-delà, refus, jamais d'éviction silencieuse ;
 - quand l'hôte meurt, la VM est arrêtée et le pont sort.
 

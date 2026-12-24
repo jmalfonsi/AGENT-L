@@ -47,9 +47,11 @@ MIN_NODE = (24, 20)
 class BridgeError(RuntimeError):
     """Une requête a échoué dans le pont ou dans la VM.
 
-    ``code`` vaut par exemple ``ENOVM`` (pas de VM), ``EINVAL`` (requête
-    hors limites), ``EREMOTE`` (programme introuvable dans la VM),
-    ``ENOENT`` (snapshot, Node ou SDK absent), ``ETIMEDOUT`` (pont figé).
+    ``code`` vaut par exemple ``ENOVM`` (pas de VM, ou VM qui s'est arrêtée),
+    ``EINVAL`` (requête hors limites), ``EREMOTE`` (programme introuvable dans
+    la VM), ``ENOENT`` (snapshot ou Node absent, SDK absent ou périmé),
+    ``ETIMEDOUT`` (programme tué à son délai, ou pont figé), ``ENOBUFS``
+    (programme tué, sortie trop grande).
     """
 
     def __init__(self, code: Optional[str], message: str, name: str = "BridgeError",
@@ -124,14 +126,35 @@ def _npm_binary(node: str) -> str:
     return npm
 
 
+def pinned_version() -> str:
+    """Version du SDK épinglée par le verrou livré avec ce paquet."""
+    lock = json.loads((PACKAGED_BRIDGE / "package-lock.json").read_text(encoding="utf-8"))
+    return lock["packages"]["node_modules/unkernel"]["version"]
+
+
+def installed_version() -> Optional[str]:
+    """Version du SDK présente dans :func:`runtime_dir`, ``None`` si aucune n'est lisible."""
+    pkg = runtime_dir() / "node_modules" / "unkernel" / "package.json"
+    try:
+        return json.loads(pkg.read_text(encoding="utf-8")).get("version")
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
 def is_installed() -> bool:
-    return (runtime_dir() / "node_modules" / "unkernel" / "package.json").is_file()
+    """Vrai si le SDK est là **à la version épinglée**.
+
+    ``$AGENTL_SANDBOX_HOME`` désigne un répertoire fixe, qui peut garder le SDK
+    d'une version précédente d'agentl.
+    """
+    return installed_version() == pinned_version()
 
 
 def install(*, quiet: bool = False) -> Path:
     """Installe le SDK unkernel à la version épinglée (``npm ci``, sans script).
 
-    Idempotent : ne refait rien si le SDK est déjà là. Rend le répertoire du pont.
+    Idempotent : ne refait rien si cette version est déjà là, remplace toute
+    autre. Rend le répertoire du pont.
     """
     target = runtime_dir()
     _sync_bridge_files(target)
@@ -158,11 +181,10 @@ def status() -> dict:
         info["node_ok"] = True
     except BridgeError as exc:
         info["node"], info["node_ok"] = str(exc), False
-    pkg = runtime_dir() / "node_modules" / "unkernel" / "package.json"
-    if pkg.is_file():
-        info["sdk_version"] = json.loads(pkg.read_text(encoding="utf-8")).get("version")
-    lock = json.loads((PACKAGED_BRIDGE / "package-lock.json").read_text(encoding="utf-8"))
-    info["pinned_version"] = lock["packages"]["node_modules/unkernel"]["version"]
+    found = installed_version()
+    if found is not None:
+        info["sdk_version"] = found
+    info["pinned_version"] = pinned_version()
     return info
 
 
@@ -174,7 +196,9 @@ class UnkernelVM:
     def __init__(self, *, stderr: Any = None, request_timeout: float = 180.0):
         bridge_dir = runtime_dir()
         if not is_installed():
-            raise BridgeError("ENOENT", "SDK unkernel absent : lancer `agentl sandbox install`")
+            found = installed_version()
+            what = f"en version {found}, {pinned_version()} attendue" if found else "absent"
+            raise BridgeError("ENOENT", f"SDK unkernel {what} : lancer `agentl sandbox install`")
         _sync_bridge_files(bridge_dir)
         self._timeout = request_timeout
         self._lock = threading.Lock()

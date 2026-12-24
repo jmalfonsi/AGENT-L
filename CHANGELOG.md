@@ -4,6 +4,26 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.3/).
 Versionnage sémantique : la **grammaire du langage** est l'API publique, au
 même titre que les codes de diagnostic `V…` / `W…` / `E…` / `B…`.
 
+## [Non publié]
+
+### Corrigé — `agentl.sandbox`
+
+- **`exec` interrompu : ses enfants meurent avec lui.** Au délai ou au-delà de
+  1 Mio de sortie, seul le programme lancé était tué ; ses enfants tournaient
+  encore dans la VM. Le pont tue maintenant toute sa session (un descendant
+  passé par `setsid` y échappe) et, s'il n'y parvient pas, l'erreur le dit.
+- **Le délai dépassé porte son code** : `ETIMEDOUT` au lieu de `ABORTED`. Un
+  hôte qui testait `ABORTED` doit changer de code.
+- **Une VM qui s'arrête d'elle-même n'est plus « en service ».** `ping`
+  répondait `running: true` et `boot` était refusé (`EBUSY`) ; désormais
+  `running: false`, `exec` rend `ENOVM` avec la raison, `boot` et `restore`
+  repartent.
+- **SDK d'une autre version que l'épinglée** (`$AGENTL_SANDBOX_HOME`) : il
+  passait pour installé. `status` rend 1, `UnkernelVM` le refuse en nommant
+  les deux versions, `install` le remplace.
+- `snapshot` ne passe plus `forkDisks`, option que le SDK épinglé ignore. Sans
+  effet : la VM n'a aucun disque inscriptible.
+
 ## [1.18.0] — 2026-12-20 · un monde jetable où agir
 
 ### Ajouté — `agentl.sandbox` : une VM Linux jetable pour les hôtes

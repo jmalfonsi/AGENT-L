@@ -3035,10 +3035,13 @@ agissent et où ses capteurs relisent l'état, au lieu de la machine réelle.
 appartiennent au protocole. Quoi que demande l'hôte : aucune option réseau
 n'est acceptée ; une seule VM, requêtes traitées dans l'ordre ; `exec` est
 tué au-delà de son délai (30 s par défaut, 120 s au plus) et sa sortie bornée
-à 1 Mio par flux ; au plus 8 snapshots, au-delà refus sans éviction ; stdin
+à 1 Mio par flux, toute sa session étant tuée avec lui (un descendant passé
+par `setsid` y échappe) ; au plus 8 snapshots, au-delà refus sans éviction ; stdin
 fermé arrête la VM. Un code de retour non nul est un résultat ; une requête
 impossible lève `BridgeError` avec un code (`ENOVM`, `EINVAL`, `EBUSY`,
-`ENOENT`, `ENOSPC`, `EREMOTE`, `ETIMEDOUT`).
+`ENOENT`, `ENOSPC`, `EREMOTE`, `ETIMEDOUT`, `ENOBUFS`). Une VM qui s'arrête
+d'elle-même n'est plus en service : `ENOVM` jusqu'au `boot` ou `restore`
+suivant.
 
 **Installation.** Le SDK est un paquet npm, absent de la roue :
 `agentl sandbox install` l'installe par `npm ci --ignore-scripts` à la version

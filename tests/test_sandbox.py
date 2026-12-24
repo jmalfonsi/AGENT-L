@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import time
 
 import pytest
@@ -66,6 +67,42 @@ def test_without_the_sdk_the_vm_refuses_to_start(monkeypatch, tmp_path):
     with pytest.raises(BridgeError) as e:
         UnkernelVM()
     assert e.value.code == "ENOENT" and "agentl sandbox install" in str(e.value)
+
+
+def _fake_sdk(home, version):
+    pkg = home / "node_modules" / "unkernel" / "package.json"
+    pkg.parent.mkdir(parents=True, exist_ok=True)
+    pkg.write_text(json.dumps({"name": "unkernel", "version": version}))
+
+
+def test_an_sdk_of_another_version_is_not_the_installed_one(monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("AGENTL_SANDBOX_HOME", str(tmp_path))
+    _fake_sdk(tmp_path, "0.1.0-perime")
+    assert not sbx.is_installed()
+    with pytest.raises(BridgeError) as e:
+        UnkernelVM()
+    assert e.value.code == "ENOENT"
+    assert "0.1.0-perime" in str(e.value) and sbx.pinned_version() in str(e.value)
+    assert main(["sandbox", "status"]) == 1
+    assert "agentl sandbox install" in capsys.readouterr().out
+
+
+def test_install_replaces_an_sdk_of_another_version(monkeypatch, tmp_path):
+    monkeypatch.setenv("AGENTL_SANDBOX_HOME", str(tmp_path))
+    monkeypatch.setattr(sbx, "node_binary", lambda: "/n/existe/pas/node")
+    monkeypatch.setattr(sbx, "_npm_binary", lambda node: "npm")
+    calls = []
+
+    def npm(cmd, cwd, env):
+        calls.append(cmd[:2])
+        _fake_sdk(tmp_path, sbx.pinned_version())
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(sbx.subprocess, "run", npm)
+    _fake_sdk(tmp_path, "0.1.0-perime")
+    sbx.install()
+    sbx.install()                                  # déjà à la bonne version
+    assert calls == [["npm", "ci"]]
 
 
 def test_an_old_node_is_refused(monkeypatch, tmp_path):
@@ -135,10 +172,37 @@ def test_restore_undoes_writes_and_the_snapshot_is_reusable(vm):
 
 def test_a_command_past_its_deadline_is_killed(vm):
     t0 = time.monotonic()
-    with pytest.raises(BridgeError):
+    with pytest.raises(BridgeError) as e:
         vm.exec("sleep", ["30"], timeout_ms=1000)
+    assert e.value.code == "ETIMEDOUT"
     assert time.monotonic() - t0 < 10
     assert vm.exec("true").exit_code == 0          # la VM sert encore
+
+
+def _sleepers(vm):
+    return {a.split()[-1] for a in vm.sh("ps -o args").stdout.splitlines()
+            if a.startswith("sleep ")}
+
+
+def test_what_an_interrupted_command_started_dies_with_it(vm):
+    vm.sh("sleep 901 >/dev/null 2>&1 &")           # laissé là par un exec terminé
+    for script, code in (
+            ("sleep 902 & (sleep 903 &); sudo -n sleep 904 & sleep 30", "ETIMEDOUT"),
+            ("sleep 905 & yes", "ENOBUFS")):
+        with pytest.raises(BridgeError) as e:
+            vm.sh(script, timeout_ms=3000)
+        assert e.value.code == code and "peut-être" not in str(e.value)
+        assert _sleepers(vm) == {"901"}
+    vm.sh("pkill -f 'sleep 901'")
+
+
+def test_exec_passes_input_environment_directory_and_user(vm):
+    r = vm.exec("sh", ["-c", 'cat; echo "$X $PWD $(id -un)"; kill -TERM $$'],
+                input="é\n", env={"X": "1"}, cwd="/tmp", user="root")
+    assert (r.stdout, r.exit_code, r.signal) == ("é\n1 /tmp root\n", None, 15)
+    gros = "x" * 1_000_000
+    assert vm.exec("cat", input=gros).stdout == gros
+    assert vm.exec("true", input=gros).exit_code == 0      # stdin jamais lu
 
 
 def test_bad_requests_are_refused(vm):
@@ -161,6 +225,27 @@ def test_exec_before_boot_is_refused():
     with UnkernelVM() as v, pytest.raises(BridgeError) as e:
         v.exec("true")
     assert e.value.code == "ENOVM"
+
+
+@needs_vm
+def test_a_guest_that_powers_off_leaves_no_ghost():
+    def poweroff(v):
+        with pytest.raises(BridgeError):
+            v.exec("poweroff", ["-f"], user="root", timeout_ms=10_000)
+        assert v.ping()["running"] is False
+        with pytest.raises(BridgeError) as e:
+            v.exec("true")
+        assert e.value.code == "ENOVM" and "s'est arrêtée" in str(e.value)
+
+    with UnkernelVM() as v:
+        v.boot()
+        snap = v.snapshot()
+        poweroff(v)
+        v.boot()                                   # plus d'EBUSY
+        assert v.exec("true").exit_code == 0
+        poweroff(v)
+        v.restore(snap)
+        assert v.exec("true").exit_code == 0
 
 
 @needs_vm
